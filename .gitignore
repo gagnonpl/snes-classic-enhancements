@@ -1,0 +1,10 @@
+*.hsqs
+nes-integration.hmod
+nes-firmware-probe/
+squashfs-root/
+hmods/nes-integration/bin/kachikachi
+hmods/nes-integration/bin/clover-kachikachi.orig
+hmods/nes-integration/usr/share/kachikachi/
+*.state
+
+notes/

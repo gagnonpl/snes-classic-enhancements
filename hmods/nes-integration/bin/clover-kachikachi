@@ -1,0 +1,96 @@
+#!/bin/sh
+# Adapt the SNES Clover launch protocol to the NES emulator.
+exec > /tmp/kachikachi-launch.log 2>&1
+printf 'Original argument: [%s]\n' "$@"
+
+n=$#
+output=""
+input=""
+timefile=""
+loadtime=""
+waitfd=""
+video_mode=""
+
+# Rotate through the original arguments once; preserve the unhandled arguments.
+while [ "$n" -gt 0 ]; do
+    arg="$1"
+    shift
+    n=$((n-1))
+
+    case "$arg" in
+        --rollback-output-dir|--rollback-input-dir|--save-time-path|\
+        --load-time-path|--wait-transition-fd|--video-mode|\
+        --title-code|--start-transition-fd|--finish-transition-fd|\
+        --rollback-mode|--decorative-frame-path)
+            if [ "$n" -le 0 ]; then
+                echo "Missing argument to $arg" >&2
+                exit 2
+            fi
+            value="$1"
+            shift
+            n=$((n-1))
+            case "$arg" in
+                --rollback-output-dir) output="$value" ;;
+                --rollback-input-dir)  input="$value" ;;
+                --save-time-path)      timefile="$value" ;;
+                --load-time-path)      loadtime="$value" ;;
+                --wait-transition-fd)  waitfd="$value" ;;
+                --video-mode)          video_mode="$value" ;;
+                # The remaining flags are specific to Canoe.
+            esac
+            ;;
+        *)
+            set -- "$@" "$arg"
+            ;;
+    esac
+done
+
+if [ -n "$input" ] && [ -f "$input/0.break" ]; then
+    set -- "$@" --load-state-file "$input/0.break"
+else
+    loadtime=""
+fi
+
+if [ -n "$output" ]; then
+    mkdir -p "$output" || exit 1
+    set -- "$@" --save-on-quit "$output/0.break"
+fi
+
+if [ -n "$timefile" ]; then
+    printf '0' > "$timefile" || exit 1
+fi
+
+# If native NES Clover already supplied its own graphic filter, leave it alone.
+case "$video_mode" in
+    crt-filter)
+        set -- "$@" --graphic-filter crt720 --dim-screen-after 300
+        ;;
+    pixel-perfect)
+        set -- "$@" --graphic-filter ppu --dim-screen-after 300
+        ;;
+    keep-aspect-ratio)
+        set -- "$@" --graphic-filter gpu720 --dim-screen-after 300
+        ;;
+esac
+
+printf 'Argument: [%s]\n' "$@"
+
+# Wait for Clover's transition notification so audio is available before
+# Kachikachi initializes SDL. BusyBox timeout uses -t, unlike GNU timeout.
+if [ -n "$waitfd" ] &&
+   timeout -t 3 dd bs=8 count=1 status=none <&"$waitfd" >/dev/null
+then
+    echo "Transition ready"
+else
+    echo "Transition wait failed; using delay"
+    sleep 2
+fi
+
+if [ -n "$timefile" ]; then
+    export KACHI_LOAD_TIME="$loadtime"
+    export KACHI_SAVE_TIME="$timefile"
+    export LD_PRELOAD="/usr/lib/kachi-playtime.so${LD_PRELOAD:+:$LD_PRELOAD}"
+fi
+
+# No supervising shell: preserve PID and unblock Clover's RESET signal.
+exec /bin/unblock-signals /bin/clover-kachikachi.orig "$@"

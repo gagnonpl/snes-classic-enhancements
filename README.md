@@ -1,0 +1,110 @@
+# SNES Classic Enhancements
+
+A collection of Hakchi2 CE modules that extend the SNES Classic's stock menu and emulators.
+
+## NES Integration
+
+The traditional way to run NES games on the SNES Classic is to install the NES Classic firmware and run it ("dual-boot" setup). Since it takes some time for the console to reboot, it can become tedious when switching from playing SNES games to NES and vice-versa.
+
+This module allows running NES games on the SNES Classic directly from its original menu using Nintendo's own NES Classic emulator, Kachikachi. Save states and display settings are fully integrated with the SNES Classic UI. No RetroArch or rebooting into the NES firmware is required.
+
+![](screenshots/save-state.png)
+
+### Features
+
+- Launch NES games directly from the SNES menu.
+- Use the same four suspend-point slots, thumbnails and cumulative playtime as SNES games.
+- Preserve cartridge saves.
+- Return to the menu using the physical RESET button or Hakchi's controller shortcut.
+- Share the SNES display settings
+- No modification of Nintendo's executables or the read-only firmware.
+
+### Building the hmod
+
+1. Download or clone this repository.
+2. Supply your own supported NES Classic or Famicom Classic firmware image
+   (`.hsqs` file, see list below).
+3. Run the packaging script for your operating system.
+
+#### Windows
+
+Open a command prompt. From the repository directory:
+```bat
+.\tools\nes-integration\build-hmod.cmd path\to\firmware.hsqs
+```
+
+#### Linux / WSL
+
+Install squashfs-tools needed to extract the firmware image:
+```sh
+sudo apt install squashfs-tools
+```
+
+From the repository directory:
+```sh
+./tools/nes-integration/build-hmod.sh path/to/firmware.hsqs
+```
+
+### Installing the module
+
+The build script above should have produced `hmods/nes-integration.hmod`
+
+Remove any previous manually installed Kachikachi files or competing modules first. Then import the generated hmod into Hakchi2 CE and install it like any other module.
+
+Add NES games to Hakchi and use the default NES emulator command line supplied by Hakchi (`/bin/clover-kachikachi-wr ...`). Sync your games normally.
+
+### Supported firmware images
+
+All four source emulator revisions below were tested on the SNES Classic. The builder will validate that the firmware has one of the MD5s below.
+
+| Firmware | Usual file name | MD5 |
+| --- | --- | --- |
+| NES 1.0.2 | dp-nes-release-v1.0.2-0-g99e37e1.hsqs | `e6d0c749051efe354e6ea9731069f1b4` |
+| NES 1.0.3 | dp-nes-release-v1.0.3-0-gc4c703b.hsqs | `97646aca217ec598e3a7d2955c00eb6b` |
+| NES 1.0.7 | dp-nes-release-v1.0.7-0-g4ea4041.hsqs | `3c051f017ea2d3d5324936f23f7ae49b` |
+| Famicom 1.0.5 | dp-hvc-release-v1.0.5-0-g2f04d11.hsqs | `7622cf2e47b567732030d137a1761c65` |
+
+### Limitations
+
+Rewind, gameplay demos and decorative SNES borders/frames are not implemented for NES games, since these are not supported by the NES emulator. Selecting rewind loads the ordinary suspend point instead.
+
+### Distribution
+
+The repository contains integration source, build tooling, the compiled original helpers and checksum lists. It does not contain Nintendo's emulator, launcher, BIOS, graphics, ROMs or firmware. The generated NES integration hmod contains the user's extracted firmware components and should not be redistributed.
+
+## Developer information
+
+### Implementation
+
+Hakchi's existing `clover-kachikachi-wr` launches our `/bin/clover-kachikachi` wrapper. It translates Canoe-specific launch arguments and executes the imported Nintendo launcher (`/bin/clover-kachikachi.orig`) through the signal-unblocking helper.
+
+- **Suspend points:** Canoe uses `rollback/0.break`. The wrapper stores a   Kachikachi save-state file at that path, providing the native   `--save-on-quit` and `--load-state-file` flags. Screenshot and SRAM arguments are forwarded unchanged.
+- **Audio:** Consume Clover's inherited `--wait-transition-fd` notification before launching Kachikachi, with a bounded wait and fallback delay.
+- **RESET:** Unblock SIGINT, SIGQUIT and SIGTERM before exec, preserving the child's process identity. SNES Clover leaves these signals blocked in the child, whereas Kachikachi expects them to be unblocked.
+- **Playtime:** A small LD_PRELOAD library loads prior playtime from `state.time`, measures elapsed monotonic seconds, and writes the new total when the emulator exits normally.
+- **Display:** Convert `--video-mode` to Kachikachi's native `--graphic-filter` values: `crt720`, `gpu720` and `ppu`. Native NES launch arguments without `--video-mode` are preserved.
+
+The launch log is `/tmp/kachikachi-launch.log` (overwritten on each launch, lost on reboot).
+
+### Rebuilding the helpers from source
+
+The Mini runs 32-bit ARM hard-float Linux with glibc 2.23. On Ubuntu/WSL, install the cross-compiler, ARM glibc development files and ELF inspection tools:
+
+```sh
+sudo apt install gcc-arm-linux-gnueabihf libc6-dev-armhf-cross binutils
+```
+
+From the repository directory:
+
+```sh
+./tools/nes-integration/build-helpers.sh
+```
+
+The script builds and verifies both helpers. It outputs:
+
+- `hmods/nes-integration/bin/unblock-signals`
+- `hmods/nes-integration/usr/lib/kachi-playtime.so`
+
+The signal helper is statically linked. The playtime library uses C99 and 32-bit time to avoid newer glibc symbol versions, and the build checks its required symbols against glibc 2.23 using readelf.
+
+Use the normal packaging script afterwards to build the hmod from a supported firmware image.
