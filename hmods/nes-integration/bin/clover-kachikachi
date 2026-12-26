@@ -1,4 +1,24 @@
 #!/bin/sh
+# NES rewind v2. Boot and the optional controller installer use this same check.
+supports_rewind() {
+    [ -r /usr/lib/kachi-playtime.so ] || return 1
+    LC_ALL=C tr '\000' '\n' < /usr/lib/kachi-playtime.so | grep -qx 'kachi_rewind_abi_v2' || return 1
+    kachi=$(command -v kachikachi) || return 1
+    case "$(md5sum "$kachi" | cut -d ' ' -f 1)" in
+        928dc26cc92f966990d2a7095fda9b1f) return 0 ;; # NES 1.0.2
+        e87baa7fea80b000c76591d33a8f2c5e) return 0 ;; # NES 1.0.3
+        f03ecebd2a649494501ab52f0528b8f1) return 0 ;; # HVC 1.0.5
+        4fcdb51943308c3d4e5911af6f1a962c) return 0 ;; # NES 1.0.7
+        *) return 1 ;;
+    esac
+}
+if [ "$#" -eq 1 ] && [ "$1" = --check-rewind ]; then
+    supports_rewind
+    exit $?
+fi
+
+# launch_base always execs or exits. Keep Clover's original PID.
+launch_base() {
 # Adapt the SNES Clover launch protocol to the NES emulator.
 exec > /tmp/kachikachi-launch.log 2>&1
 printf 'Original argument: [%s]\n' "$@"
@@ -89,8 +109,275 @@ fi
 if [ -n "$timefile" ]; then
     export KACHI_LOAD_TIME="$loadtime"
     export KACHI_SAVE_TIME="$timefile"
-    export LD_PRELOAD="/usr/lib/kachi-playtime.so${LD_PRELOAD:+:$LD_PRELOAD}"
+    export LD_PRELOAD="libdl.so.2:/usr/lib/kachi-playtime.so${LD_PRELOAD:+:$LD_PRELOAD}"
 fi
 
 # No supervising shell: preserve PID and unblock Clover's RESET signal.
 exec /bin/unblock-signals /bin/clover-kachikachi.orig "$@"
+exit 1
+}
+
+log=/tmp/kachi-rewind-wrapper.log
+
+note() { printf '%s\n' "$*" >> "$log"; }
+
+mode=
+title=
+input=
+output=
+loadtime=
+savetime=
+sram=
+fps=60
+source=
+key=
+for arg in "$@"; do
+    if [ -n "$key" ]; then
+        case "$key" in
+            --rollback-mode) mode=$arg ;;
+            --title-code) title=$arg ;;
+            --rollback-input-dir) input=$arg ;;
+            --rollback-output-dir) output=$arg ;;
+            --load-time-path) loadtime=$arg ;;
+            --save-time-path) savetime=$arg ;;
+            --save-data-backing-file) sram=$arg ;;
+            --nes-version) case "$arg" in pal) fps=50 ;; ntsc) fps=60 ;; esac ;;
+        esac
+        key=
+    else
+        case "$arg" in
+            --rollback-mode|--title-code|--rollback-input-dir|--rollback-output-dir|--save-time-path|--load-time-path|--save-data-backing-file|--nes-version)
+                key=$arg ;;
+            --nes-version=pal) fps=50 ;;
+            --nes-version=ntsc) fps=60 ;;
+        esac
+    fi
+done
+
+# Do not put the emulator into replay without the matching runtime.
+if [ -z "$savetime" ] || ! supports_rewind; then
+    note "Missing save time, stale helper or unsupported emulator; using ordinary launcher"
+    launch_base "$@"
+fi
+# Require Clover's SNES slot layout and a validated title code.
+# No arbitrary path passed by the menu may become a writable cache.
+case "$title" in
+    CLV-[A-Z]-[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]) ;;
+    *) launch_base "$@" ;;
+esac
+output=$(printf '%s' "$output" | sed 's|//*|/|g')
+sram=$(printf '%s' "$sram" | sed 's|//*|/|g')
+case "$output" in
+    "/var/cache/clover/volatile/$title/suspendpoint0/rollback/"|/var/cache/clover/volatile/rollback/rollback/) ;;
+    *) launch_base "$@" ;;
+esac
+case "$sram" in
+    /var/lib/clover/profiles/*/"$title"/cartridge.sram)
+        profile=${sram#/var/lib/clover/profiles/}
+        profile=${profile%/"$title"/cartridge.sram}
+        case "$profile" in ''|*[!0-9]*) launch_base "$@" ;; esac
+        ;;
+    *) launch_base "$@" ;;
+esac
+period=$((fps*10))
+history=$((period*5))
+export KACHI_REWIND_FPS="$fps"
+
+fresh_capture() {
+    # Rollover only an obsolete *volatile* directory, and retain a
+    # recoverable copy in /tmp rather than remove it. The persistent
+    # slot is never a target. Output was validated above.
+    capture_dir="${output%/}/nes-rewind"
+    mkdir -p "$output" || return 1
+    if [ -e "$capture_dir" ] || [ -L "$capture_dir" ]; then
+        [ -d "$capture_dir" ] && [ ! -L "$capture_dir" ] || return 1
+        old=$(mktemp -d /tmp/kachi-rewind-obsolete.XXXXXX) || return 1
+        mv "$capture_dir" "$old/" || return 1
+        note "Previous volatile capture retained: $old"
+    fi
+    mkdir "$capture_dir"
+}
+
+copy_checkpoints() {
+    # Copy regular checkpoint files, never a symlink from a slot.
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    mkdir "$2" || return 1
+    for f in "$1/"*.checkpoint; do
+        [ -e "$f" ] || continue
+        [ -f "$f" ] && [ ! -L "$f" ] || return 1
+        frame=${f##*/}
+        frame=${frame%.checkpoint}
+        case "$frame" in ''|*[!0-9]*) return 1 ;; esac
+        cp "$f" "$2/$frame.checkpoint" || return 1
+    done
+    [ -s "$2/0.checkpoint" ]
+}
+
+record_launch() {
+    capture="${output%/}/nes-rewind"
+    if fresh_capture && mkdir "$capture/cache"; then
+        if [ -n "$loadtime" ] && [ -f "$loadtime" ]; then
+            cp "$loadtime" "$capture/start.time" || exit 1
+        else
+            printf '0' > "$capture/start.time" || exit 1
+        fi
+        mkdir "$capture/cuts" || exit 1
+        scratch=$(mktemp -d /tmp/kachi-ring-stream.XXXXXX) || exit 1
+        rm -f /tmp/kachi-record-cut.request
+        export KACHI_RING_DIR="$capture"
+        export KACHI_RING_SCRATCH="$scratch"
+        note "Rolling recording: $capture"
+        launch_base "$@" "--record-inputs=$scratch/full.inputs" \
+            "--input-record-checkpoint-period=$period" "--input-record-cache=$capture/cache" \
+            "--input-capture-cut-path=$capture/cuts"
+    fi
+    note "Cannot create fresh capture directory; using ordinary launcher"
+    launch_base "$@"
+}
+
+if [ "$mode" = record ]; then
+    record_launch "$@"
+fi
+
+if [ "$mode" = replay ] && [ -n "$input" ]; then
+    capture="${input%/}/nes-rewind"
+    if [ -s "$capture/origin.frame" ]; then
+        origin=$(cat "$capture/origin.frame")
+        start=$(cat "$capture/start.time" 2>/dev/null)
+        direct_time=$(cat "$capture/origin.time" 2>/dev/null)
+        case "$start" in ''|*[!0-9]*) start=0 ;; esac
+        case "$direct_time" in ''|*[!0-9]*) direct_time= ;; esac
+        case "$origin" in
+            ''|*[!0-9]*) note "Invalid rolling origin metadata" ;;
+            *)
+                clip=
+                count=0
+                for f in "$capture/cuts/"*.inputs; do
+                    [ -s "$f" ] && [ -s "$f.state" ] || continue
+                    clip=$f
+                    count=$((count+1))
+                done
+                if [ "$count" = 1 ] &&
+                   [ "$(head -c 4 "$clip")" = INPU ] &&
+                   [ "$(head -c 13 "$clip.state")" = HANASTATEv001 ]; then
+                    source=$(mktemp -d /tmp/kachi-rewind-cut-source.XXXXXX) || exit 1
+                    mkdir "$source/cache" &&
+                    cp "$clip" "$source/capture.inputs" &&
+                    cp "$clip.state" "$source/cache/0.checkpoint" &&
+                    printf '%s' "${direct_time:-$((start+origin/fps))}" > "$source/start.time" || exit 1
+                    for f in "$capture/cache/"*.checkpoint; do
+                        [ -s "$f" ] && [ -f "$f" ] && [ ! -L "$f" ] || continue
+                        frame=${f##*/}
+                        frame=${frame%.checkpoint}
+                        case "$frame" in ''|*[!0-9]*) continue ;; esac
+                        [ "$frame" -gt "$origin" ] || continue
+                        rel=$((frame-origin))
+                        [ "$rel" -le "$history" ] && [ "$((rel%period))" = 0 ] || continue
+                        cp "$f" "$source/cache/$rel.checkpoint" || exit 1
+                    done
+                    capture=$source
+                    note "Rolling replay origin: $origin"
+                else
+                    note "Rolling cut missing or invalid; using ordinary launcher"
+                fi
+                ;;
+        esac
+    fi
+    if [ -s "$capture/capture.inputs" ] && [ ! -L "$capture/capture.inputs" ] &&
+       [ -s "$capture/cache/0.checkpoint" ] && [ ! -L "$capture/cache/0.checkpoint" ] &&
+       [ "$(head -c 4 "$capture/capture.inputs")" = INPU ] &&
+       [ "$(head -c 13 "$capture/cache/0.checkpoint")" = HANASTATEv001 ]; then
+        # Replay rewrites its checkpoint cache. Use a private copy, never the
+        # data stored in a persistent slot (which might even be locked).
+        replay=$(mktemp -d /tmp/kachi-rewind-replay.XXXXXX) || exit 1
+        if mkdir "$replay/cuts" &&
+           cp "$capture/capture.inputs" "$replay/" &&
+           copy_checkpoints "$capture/cache" "$replay/cache" &&
+           cp "$capture/cache/0.checkpoint" "$replay/0.break"; then
+            if [ -s "$capture/start.time" ]; then
+                cp "$capture/start.time" "$replay/start.time" || exit 1
+            else
+                printf '0' > "$replay/start.time" || exit 1
+            fi
+            # A preview must never write to the real cartridge SRAM/FDS
+            # backing file. Seed a private copy, leaving an absent file
+            # absent; publish it only after user accepts and exits normally.
+            [ ! -L "$sram" ] || { note "SRAM is a symlink; ordinary launch"; record_launch "$@"; }
+            if [ -e "$sram" ]; then
+                [ -f "$sram" ] && cp "$sram" "$replay/cartridge.sram" ||
+                    { note "Cannot isolate SRAM; ordinary launch"; record_launch "$@"; }
+            fi
+            export KACHI_REPLAY_SRAM_ORIGINAL="$sram"
+            export KACHI_REPLAY_SRAM_WORK="$replay/cartridge.sram"
+            export KACHI_REPLAY_WORK="$replay"
+            # The base wrapper translates rollback-input-dir/0.break into
+            # --load-state-file. Feed it the START checkpoint, not the slot's
+            # final snapshot, and preserve the original volatile output dir.
+            n=$#
+            while [ "$n" -gt 0 ]; do
+                arg=$1
+                shift
+                n=$((n-1))
+                case "$arg" in
+                    --rollback-input-dir|--load-time-path|--save-data-backing-file)
+                        [ "$n" -gt 0 ] || exit 2
+                        shift
+                        n=$((n-1))
+                        if [ "$arg" = --rollback-input-dir ]; then
+                            set -- "$@" "$arg" "$replay/"
+                        elif [ "$arg" = --load-time-path ]; then
+                            set -- "$@" "$arg" "$replay/start.time"
+                        else
+                            set -- "$@" "$arg" "$replay/cartridge.sram"
+                        fi
+                        ;;
+                    *) set -- "$@" "$arg" ;;
+                esac
+            done
+            # Avoid accidentally handling stale requests from an earlier test.
+            rm -f /tmp/kachi-replay-prev.request /tmp/kachi-replay-next.request \
+                /tmp/kachi-replay-pause.request /tmp/kachi-replay-step.request \
+                /tmp/kachi-replay-resume.request /tmp/kachi-replay-status.request /tmp/kachi-replay-cut.request
+            export KACHI_REPLAY_PROBE=1
+            # Native replay writes its checkpoint cache too. Place a private
+            # working copy in the volatile rewind output, where a *new*
+            # rolling capture can be finalized after A resumes gameplay.
+            # Keep the original replay snapshot and stream in /tmp.
+            native_cache="$replay/cache"
+            native_cuts="$replay/cuts"
+            case "$output" in
+                /var/cache/clover/volatile/rollback/rollback/|/var/cache/clover//volatile/rollback/rollback/)
+                    ring="${output%/}/nes-rewind"
+                    if fresh_capture; then
+                        if copy_checkpoints "$replay/cache" "$ring/cache" && mkdir "$ring/cuts"; then
+                            native_cache="$ring/cache"
+                            native_cuts="$ring/cuts"
+                            export KACHI_RING_DIR="$ring"
+                            note "Rewind continuation output: $ring"
+                        else
+                            note "Cannot initialize continuation output; using state-only resume"
+                        fi
+                    fi
+                    ;;
+            esac
+            note "Replaying: $capture -> $replay"
+            # All replay data has now been copied out of the temporary
+            # reconstructed cut source. Keep only the working replay copy.
+            if [ -n "$source" ]; then
+                case "$source" in /tmp/kachi-rewind-cut-source.??????) rm -rf "$source" ;; esac
+            fi
+            launch_base "$@" "--replay-inputs=$replay/capture.inputs" \
+                "--input-record-checkpoint-period=$period" "--input-record-cache=$native_cache" \
+                "--input-capture-cut-path=$native_cuts"
+        else
+            note "Could not copy replay data; using ordinary launcher"
+        fi
+    else
+        note "No native capture in $input; loading final state and recording"
+    fi
+    # Pressing X on a pre-rewind suspend point still loads its final
+    # state, but that gameplay now starts recording, too.
+    record_launch "$@"
+fi
+
+launch_base "$@"

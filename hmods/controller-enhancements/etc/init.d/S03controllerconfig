@@ -1,0 +1,60 @@
+#!/bin/sh
+# NES integration's S02nesholda runs first, when present. Reuse its overlay.
+set -eu
+export LC_ALL=C
+payload=/etc/controller-config
+libs=/usr/lib/controller-config
+root=/usr/share/ui/snes-usa
+# The existing NES integration prepare-controller entry point uses this path.
+work=/tmp/controller-ui-dev
+
+case "${1:-start}" in
+    start)
+        exec >>/tmp/controller-config-boot.log 2>&1
+        if [ -e /var/lib/clover/disable-controller-config ]; then
+            echo "Controller configuration disabled"; exit 0
+        fi
+        if [ -e /var/lib/clover/ui/init.json ]; then
+            echo "Custom Clover UI already active; controller overlay skipped"; exit 0
+        fi
+        # A separate shell preserves set -e even when the launch is checked.
+        if sh "$0" prepare; then
+            echo "Controller configuration installed"
+        else
+            echo "Controller configuration skipped; check this log"
+        fi
+        exit 0 ;;
+    prepare) ;;
+    *) exit 0 ;;
+esac
+
+# Never write over an existing developer install or a prior boot attempt.
+mkdir -m 755 "$work" || { echo "Controller staging already exists; reboot first"; exit 1; }
+cd "$work"
+(cd "$root" && md5sum -c "$payload/ui/stock.md5")
+apply_delta() {
+    # Stock resources are verified compact, single-line ASCII JSON.
+    awk -v stock="$1" '
+        BEGIN {
+            if ((getline source < stock) != 1 || (getline extra < stock) != 0) exit 1
+            close(stock)
+            n = length(source)
+        }
+        /^C [0-9]+ [0-9]+$/ {
+            if ($2 < 1 || $3 < 1 || $2 + $3 - 1 > n) exit 1
+            printf "%s", substr(source, $2, $3)
+            next
+        }
+        /^L / { printf "%s", substr($0, 3); next }
+        { exit 1 }
+    ' "$2" > "$3"
+}
+apply_delta "$root/init.json" "$payload/ui/init.delta" init.json
+apply_delta "$root/dependencies.json" "$payload/ui/dependencies.delta" dependencies.json
+apply_delta "$root/resources/defaultscene.scn" "$payload/ui/defaultscene.delta" defaultscene.scn
+md5sum -c "$payload/ui/patched.md5"
+cp "$payload/ui/stock.md5" "$payload/ui/controller-icon.json" .
+cp "$payload/controller-icon.png" "$payload/controller_config.lua" .
+cp "$libs/controller-remap.so" "$libs/nes-controls.so" .
+# Existing developer installer performs verified, rollback-safe bind mounts.
+sh "$payload/install.sh"

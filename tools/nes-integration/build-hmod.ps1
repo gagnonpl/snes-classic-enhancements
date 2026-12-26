@@ -170,6 +170,20 @@ try {
     $share = Join-Path $pkg 'usr\share'
     New-Item -ItemType Directory -Path $bin, $lib, $share -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $module 'readme.md') -Destination $pkg
+    if ($firmwareName -match '^dp-(nes|hvc)-release-') {
+        $runtime = [IO.File]::ReadAllBytes((Join-Path $module 'usr\lib\kachi-playtime.so'))
+        if (-not [Text.Encoding]::ASCII.GetString($runtime).Contains('kachi_rewind_abi_v2')) {
+            throw "Stale NES helper. Run bash tools/nes-integration/build-helpers.sh first."
+        }
+        $bootDir = Join-Path $pkg 'etc\init.d'
+        $hookDir = Join-Path $pkg 'etc\nes-integration'
+        New-Item -ItemType Directory -Path $bootDir, $hookDir -Force | Out-Null
+        $sourceDir = Join-Path $repo 'src\nes-integration'
+        $bootText = [IO.File]::ReadAllText((Join-Path $sourceDir 'nes-hold-a.sh'))
+        $luaText = [IO.File]::ReadAllText((Join-Path $sourceDir 'nes-hold-a.lua'))
+        [IO.File]::WriteAllText((Join-Path $bootDir 'S02nesholda'), $bootText.Replace("`r`n", "`n"), [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText((Join-Path $hookDir 'nes-hold-a.lua'), $luaText.Replace("`r`n", "`n"), [Text.UTF8Encoding]::new($false))
+    }
     # Force LF without changing the script's contents if an older checkout has CRLF.
     $wrapper = [IO.File]::ReadAllText((Join-Path $module 'bin\clover-kachikachi'))
     [IO.File]::WriteAllText((Join-Path $bin 'clover-kachikachi'),

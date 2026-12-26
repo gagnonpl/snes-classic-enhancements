@@ -4,3 +4,7 @@
 hmods/nes-integration/bin/clover-kachikachi text eol=lf
 hmods/nes-integration/bin/unblock-signals binary
 hmods/nes-integration/usr/lib/kachi-playtime.so binary
+*.delta text eol=lf
+*.lua text eol=lf
+hmods/controller-enhancements/etc/init.d/S03controllerconfig text eol=lf
+hmods/controller-enhancements/usr/lib/controller-config/*.so binary

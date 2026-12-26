@@ -61,6 +61,12 @@ echo "Verified extracted payload."
 pkg="$stage/package"
 mkdir -p "$pkg/bin" "$pkg/usr/lib" "$pkg/usr/share"
 install -m644 "$module/readme.md" "$pkg/readme.md"
+if [[ "$firmware" == dp-nes-release-* || "$firmware" == dp-hvc-release-* ]]; then
+    LC_ALL=C grep -aFq 'kachi_rewind_abi_v2' "$module/usr/lib/kachi-playtime.so" ||
+        fail "Stale NES helper. Run bash tools/nes-integration/build-helpers.sh first."
+    install -Dm755 "$repo/src/nes-integration/nes-hold-a.sh" "$pkg/etc/init.d/S02nesholda"
+    install -Dm644 "$repo/src/nes-integration/nes-hold-a.lua" "$pkg/etc/nes-integration/nes-hold-a.lua"
+fi
 install -m755 "$module/bin/clover-kachikachi" "$pkg/bin/clover-kachikachi"
 install -m755 "$module/bin/unblock-signals" "$pkg/bin/unblock-signals"
 install -m644 "$module/usr/lib/kachi-playtime.so" "$pkg/usr/lib/kachi-playtime.so"

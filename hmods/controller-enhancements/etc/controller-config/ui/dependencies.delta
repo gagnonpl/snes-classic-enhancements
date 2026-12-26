@@ -1,0 +1,18 @@
+C 1 70582
+L ,{"id":"be682d0d-28b7-5f3b-91d9-04626e03251f","refCount":2},{"id":"be682d0d-28b7-5f3b-91d9-04626e03251f.controller-icon.png",
+C 36361 24
+L default
+C 70601 34309
+L ,{"id":"be682d0d-28b7-5f3b-91d9-04626e03251f
+C 36073 36
+L sprites/controller-icon.png","groupId":"336"},{"id":"sheet_be682d0d-28b7-5f3b-91d9-04626e03251f
+C 86873 46
+L be682d0d-28b7-5f3b-91d9-04626e03251f
+C 20921 26
+L sprites/controller-icon.json","groupId":"337"},{"id":"be682d0d-28b7-5f3b-91d9-04626e03251f.controller-ic
+C 29073 55
+L be682d0d-28b7-5f3b-91d9-04626e03251f
+C 6929 45
+L be682d0d-28b7-5f3b-91d9-04626e03251f\",\"textureFrame\":[0,0
+C 13393 55
+L 338"}],"resourceGroups":[]}

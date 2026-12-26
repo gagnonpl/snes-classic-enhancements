@@ -44,7 +44,9 @@ fi
 echo "Compiling kachi-playtime.so..."
 # C99 + 32-bit time avoids __isoc23_fscanf and __clock_gettime64 on newer glibc.
 if ! "$cc" -std=c99 -D_TIME_BITS=32 -Wall -Wextra -Os -s -fPIC -shared \
-    src/nes-integration/kachi-playtime.c -o "$stage/kachi-playtime.so"; then
+    -marm -Isrc/common -Wl,-z,defs \
+    src/nes-integration/{kachi-playtime,kachi-rewind}.c src/common/{pad,quick-slot}.c \
+    -ldl -o "$stage/kachi-playtime.so"; then
     echo 'ARM shared library compilation failed. Check compiler, ARM glibc headers and libraries.' >&2
     show_requirements
     exit 1

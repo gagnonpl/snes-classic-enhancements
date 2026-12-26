@@ -1,5 +1,5 @@
 *.hsqs
-nes-integration.hmod
+*.hmod
 nes-firmware-probe/
 squashfs-root/
 hmods/nes-integration/bin/kachikachi
@@ -8,3 +8,4 @@ hmods/nes-integration/usr/share/kachikachi/
 *.state
 
 notes/
+resources/

@@ -1,6 +1,6 @@
 # SNES Classic Enhancements
 
-A collection of Hakchi2 CE modules that extend the SNES Classic's stock menu and emulators.
+Hakchi2 CE modules that extend the SNES Classic's stock menu and emulators.
 
 ## NES Integration
 
@@ -9,14 +9,17 @@ The traditional way to run NES games on the SNES Classic is to install the NES C
 This module allows running NES games on the SNES Classic directly from its original menu using Nintendo's own NES Classic emulator, Kachikachi. Save states and display settings are fully integrated with the SNES Classic UI. No RetroArch or rebooting into the NES firmware is required.
 
 ![](screenshots/save-state.png)
+![](screenshots/nes-rewind.png)
 
 ### Features
 
 - Launch NES games directly from the SNES menu.
 - Use the same four suspend-point slots, thumbnails and cumulative playtime as SNES games.
+- Integrated rewind functionality, with automatic recording of the last 40–50 seconds of gameplay. NES Classic controller supported.
 - Preserve cartridge saves.
 - Return to the menu using the physical RESET button or Hakchi's controller shortcut.
 - Share the SNES display settings
+- Optional button remapping and Quick Save/Load through the Button Mapping & Quick Save module.
 - No modification of Nintendo's executables or the read-only firmware.
 
 ### Building the hmod
@@ -64,6 +67,19 @@ All four source emulator revisions below were tested on the SNES Classic. The bu
 | NES 1.0.7 | dp-nes-release-v1.0.7-0-g4ea4041.hsqs | `3c051f017ea2d3d5324936f23f7ae49b` |
 | Famicom 1.0.5 | dp-hvc-release-v1.0.5-0-g2f04d11.hsqs | `7622cf2e47b567732030d137a1761c65` |
 
+### Rewind
+
+Gameplay is recorded automatically and rewind data is stored alongside suspend points. Press X or hold A on a saved suspend point to enter rewind mode.
+
+Rewind controls:
+- L/R or Left/Right: Navigate between checkpoints.
+- A: Play/pause.
+- Up: Advance one frame.
+- START: Resume gameplay at the current position.
+- B: Return to the menu.
+
+When using an NES controller, press A to save a floating suspend point to an empty slot, or hold A to overwrite an existing one.
+
 ### Limitations
 
 Rewind, gameplay demos and decorative SNES borders/frames are not implemented for NES games, since these are not supported by the NES emulator. Selecting rewind loads the ordinary suspend point instead.
@@ -71,6 +87,38 @@ Rewind, gameplay demos and decorative SNES borders/frames are not implemented fo
 ### Distribution
 
 The repository contains integration source, build tooling, the compiled original helpers and checksum lists. It does not contain Nintendo's emulator, launcher, BIOS, graphics, ROMs or firmware. The generated NES integration hmod contains the user's extracted firmware components and should not be redistributed.
+
+## Button Mapping & Quick Save
+
+Adds a controller configuration menu to the SNES Classic's original UI, providing customizable button mappings and in-game save/load shortcuts for the stock emulators.
+
+### Features
+
+- Independent button mappings for both players.
+- Customizable Quick Save and Quick Load shortcuts using one to three buttons.
+- Independent mappings and shortcuts for NES and SNES games when Native NES Integration is installed.
+- Controller test displaying the physical button states of both controllers.
+- Menu navigation and rewind controls remain independent of in-game button mappings.
+
+| Controller Config | Quick Save |
+|:---:|:---:|
+| ![](screenshots/controller-config.png) | ![](screenshots/quick-save.png) |
+| **Button Mapping** | **Controller Test** |
+| ![](screenshots/button-mapping.png) | ![](screenshots/controller-test.png) |
+
+### Quick Save/Load
+
+Quick Save and Quick Load operate on the last selected suspend-point slot for the current game.
+
+To change the active slot, save or load a different suspend point through the stock menu as usual. Quick Save respects locked suspend points and will not overwrite them.
+
+Quick Save preserves thumbnails, playtime and rewind data.
+
+### Installation
+
+Download `controller-enhancements.hmod` from the Releases page and install it through Hakchi2 CE. Reboot the console after installation or uninstallation.
+
+Installing both this module and Native NES Integration enables the additional NES button mappings and shortcuts.
 
 ## Developer information
 
@@ -83,6 +131,8 @@ Hakchi's existing `clover-kachikachi-wr` launches our `/bin/clover-kachikachi` w
 - **RESET:** Unblock SIGINT, SIGQUIT and SIGTERM before exec, preserving the child's process identity. SNES Clover leaves these signals blocked in the child, whereas Kachikachi expects them to be unblocked.
 - **Playtime:** A small LD_PRELOAD library loads prior playtime from `state.time`, measures elapsed monotonic seconds, and writes the new total when the emulator exits normally.
 - **Display:** Convert `--video-mode` to Kachikachi's native `--graphic-filter` values: `crt720`, `gpu720` and `ppu`. Native NES launch arguments without `--video-mode` are preserved.
+- **Rewind:** Kachikachi's native input recording, playback and checkpoint functionality is used to maintain a rolling history of gameplay. Rewind data is stored alongside the native suspend point. A custom replay interface provides checkpoint navigation, playback controls and the ability to resume gameplay at a previous point.
+- **Controller navigation:** A Lua extension adds context-sensitive A-button actions to the suspend-point menu, allowing NES Classic controllers to save and rewind without X or Y buttons.
 
 The launch log is `/tmp/kachikachi-launch.log` (overwritten on each launch, lost on reboot).
 
@@ -108,3 +158,12 @@ The script builds and verifies both helpers. It outputs:
 The signal helper is statically linked. The playtime library uses C99 and 32-bit time to avoid newer glibc symbol versions, and the build checks its required symbols against glibc 2.23 using readelf.
 
 Use the normal packaging script afterwards to build the hmod from a supported firmware image.
+
+### Building the controller enhancements module
+
+From the repository directory:
+```sh
+./tools/controllers/build-helpers.sh
+./tools/controllers/build-hmod.sh
+```
+The resulting package is `hmods/controller-enhancements.hmod`.
