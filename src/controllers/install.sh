@@ -3,7 +3,6 @@
 # Reboot to remove all bind mounts.
 set -eu
 work=/tmp/controller-ui-dev
-root=/usr/share/ui/snes-usa
 cd "$work"
 test -s controller-remap.so
 test -s controller_config.lua
@@ -14,10 +13,12 @@ test -s dependencies.json
 test -s controller-icon.png
 test -s controller-icon.json
 canoe_path=$(command -v canoe-shvc)
-[ "$(md5sum "$canoe_path" | cut -d ' ' -f 1)" = 3a9abc86ebb61283dd461adcf87284ee ] || {
+case "$(md5sum "$canoe_path" | cut -d ' ' -f 1)" in
+    3a9abc86ebb61283dd461adcf87284ee|cb4459c1ce1f95c2eae577abbaedda05|e7c55ac897db330e900216a1a658e14b) ;;
+    *)
     echo "Unsupported Canoe binary. No mounts installed." >&2
-    exit 1
-}
+    exit 1 ;;
+esac
 [ ! -e /var/lib/clover/ui/init.json ] || {
     echo "Custom Clover UI already active. No mounts installed." >&2; exit 1
 }
@@ -47,6 +48,14 @@ for target in $paths; do
         echo "Already mounted: $target. Reboot first." >&2;exit 1
     fi
 done
+root=
+for r in snes-usa snes-eur shvc; do
+    [ -f "/usr/share/ui/$r/init.json" ] || continue
+    [ -z "$root" ] || { echo "Multiple SNES UI roots; refusing"; exit 1; }
+    root="/usr/share/ui/$r"
+done
+[ -n "$root" ] || { echo "No stock SNES UI"; exit 1; }
+region=${root##*/}
 (cd "$root" && md5sum -c "$work/stock.md5")
 [ ! -e "$work/ui" ] || { echo "Remove stale $work/ui or reboot";exit 1; }
 mkdir -p "$work/ui/resources/scripts" "$work/ui/resources/sprites"
@@ -74,9 +83,9 @@ cp init.json "$work/ui/init.json"
 cp defaultscene.scn "$work/ui/resources/defaultscene.scn"
 cp controller_config.lua "$work/ui/resources/scripts/controller_config.lua"
 if [ "$ui_target" = /usr/bin/clover-ui ]; then
-    # Keep native launcher fallback and only shadow the tested SNES USA UI.
+    # Keep native launcher fallback and only shadow the verified regional SNES UI.
     sed 's|^for b in "/var/lib/clover/ui"|for b in "$controller_ui_path" "/var/lib/clover/ui"|' /usr/bin/clover-ui |
-        sed '/^bootapp_path=""/a\controller_ui_path=/nonexistent\n[ "$UI" != snes-usa ] || controller_ui_path=/tmp/controller-ui-dev/ui' > "$work/launcher"
+        sed '/^bootapp_path=""/a\controller_ui_path=/nonexistent\n[ "$UI" != snes-usa ] || controller_ui_path=/tmp/controller-ui-dev/ui' | sed "s/!= snes-usa ]/!= $region ]/" > "$work/launcher"
     grep -Fq 'for b in "$controller_ui_path" "/var/lib/clover/ui"' "$work/launcher"
     sh -n "$work/launcher"
     chmod 755 "$work/launcher"

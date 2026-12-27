@@ -25,7 +25,7 @@ done
 exports() { readelf --dyn-syms --wide "$1" | awk '$5=="GLOBAL" && $7!="UND" {print $8}'; }
 canoe=$(exports "$1")
 nes=$(exports "$2")
-for symbol in clover_controller_settings_v1 SDL_PollEvent SDL_GameControllerGetButton SDL_GameControllerClose; do
+for symbol in canoe_profiles_abi_v1 clover_controller_settings_v1 SDL_PollEvent SDL_GameControllerGetButton SDL_GameControllerClose; do
     grep -qx "$symbol" <<<"$canoe" || { echo "Missing $symbol in Canoe helper" >&2; exit 1; }
 done
 grep -qx clover_controller_settings_v1 <<<"$nes" || { echo "Missing NES settings provider" >&2; exit 1; }

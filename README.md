@@ -2,6 +2,18 @@
 
 Hakchi2 CE modules that extend the SNES Classic's stock menu and emulators.
 
+## Compatibility
+
+Both modules support the North American, European and Japanese SNES Classic firmware families as of version 1.1.
+
+| Console | Supported firmware versions | Untested versions |
+| --- | --- | --- |
+| SNES Classic (North America) | 2.0.7, 2.0.13, 2.0.14 | |
+| SNES Classic Mini (Europe) | 2.0.7, 2.0.14 | 2.0.13 |
+| Super Famicom Mini (Japan) | 2.0.12 | 2.0.14 |
+
+European firmware 2.0.13 and Japanese firmware 2.0.14 have not been tested, but will likely work.
+
 ## NES Integration
 
 The traditional way to run NES games on the SNES Classic is to install the NES Classic firmware and run it ("dual-boot" setup). Since it takes some time for the console to reboot, it can become tedious when switching from playing SNES games to NES and vice-versa.
@@ -56,9 +68,10 @@ Remove any previous manually installed Kachikachi files or competing modules fir
 
 Add NES games to Hakchi and use the default NES emulator command line supplied by Hakchi (`/bin/clover-kachikachi-wr ...`). Sync your games normally.
 
-### Supported firmware images
+### Supported NES firmware images (Kachikachi)
 
-All four source emulator revisions below were tested on the SNES Classic. The builder will validate that the firmware has one of the MD5s below.
+The following firmware images are used as sources for the Kachikachi emulator and its associated resources. They are independent of the SNES firmware running on the console. The builder validates the supplied firmware against the MD5
+checksums below.
 
 | Firmware | Usual file name | MD5 |
 | --- | --- | --- |
@@ -66,6 +79,10 @@ All four source emulator revisions below were tested on the SNES Classic. The bu
 | NES 1.0.3 | dp-nes-release-v1.0.3-0-gc4c703b.hsqs | `97646aca217ec598e3a7d2955c00eb6b` |
 | NES 1.0.7 | dp-nes-release-v1.0.7-0-g4ea4041.hsqs | `3c051f017ea2d3d5324936f23f7ae49b` |
 | Famicom 1.0.5 | dp-hvc-release-v1.0.5-0-g2f04d11.hsqs | `7622cf2e47b567732030d137a1761c65` |
+
+The firmware from the Famicom Mini Weekly Shonen Jump
+50th Anniversary Edition (3.0.1) has not been tested and
+is not currently supported by the builder.
 
 ### Rewind
 

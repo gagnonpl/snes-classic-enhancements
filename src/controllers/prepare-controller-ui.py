@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the temporary controller UI from a local US SNES Classic resource dump."""
+"""Prepare the temporary controller UI from a local supported SNES Classic resource dump."""
 import argparse, copy, hashlib, json, pathlib, shutil, struct, uuid
 p=argparse.ArgumentParser()
 p.add_argument("stock", type=pathlib.Path, help="directory containing init.json and resources/")
@@ -15,9 +15,20 @@ except OSError as e:
 if (len(icon_bytes)<33 or icon_bytes[:16]!=b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
         or struct.unpack(">II",icon_bytes[16:24])!=(24,24)):
     p.error("Controller icon must be a 24x24 PNG: "+str(a.icon))
+# The scene and menu scripts are identical; init/dependencies vary by region.
+profiles = {
+    "b1835de274cae8465996916f09ed1f93": "a2c8d5885ba7d650300aae9d4f8d9695", # USA 2.0.13/14
+    "008f604320373287bfb86ce2aa391fa7": "a2c8d5885ba7d650300aae9d4f8d9695", # USA 2.0.7
+    "4e73933783cb0513abf6f1dea635ba3f": "a2c8d5885ba7d650300aae9d4f8d9695", # EUR 2.0.14
+    "fe4671569ab21bcd6826a130e970462b": "a2c8d5885ba7d650300aae9d4f8d9695", # EUR 2.0.7
+    "ad7be206b07f14a1051510c41bbac3c8": "539f2cc6757e388cfd1de29196aacffb", # SHVC 2.0.12
+}
+init_hash=hashlib.md5((a.stock/"init.json").read_bytes()).hexdigest()
+if init_hash not in profiles:
+    p.error("Unsupported stock init.json: "+init_hash)
 expected={
-    "init.json":"b1835de274cae8465996916f09ed1f93",
-    "dependencies.json":"a2c8d5885ba7d650300aae9d4f8d9695",
+    "init.json":init_hash,
+    "dependencies.json":profiles[init_hash],
     "resources/defaultscene.scn":"c69cce6da91495e50367848f54e33fb3",
     "resources/scripts/sys_menubaru.lua":"08ed965449efc38fbf25492860f5a42f",
 }
@@ -100,6 +111,11 @@ for n in walk(new):
             c["text"]="Controllers"
 elems["children"].append(new)
 child(child(bar,"menubar"),"menubar_btn_nes")["components"][0]["size"][0]=576
+# The Japanese menu has four stock icons, with its own background.
+# Extend its right edge by one 96-pixel icon position; keep its left edge.
+hvc_background=child(child(bar,"menubar"),"menubar_btn_hvc")
+hvc_background["components"][0]["size"][0]=480
+hvc_background["transform"][2]=48
 # Extend the native UI with its own local theme primitives. The frame is
 # assembled by the installed UI's existing sprite nodes, not shipped assets.
 # No stock script, behavior, or option controls are copied into this panel.

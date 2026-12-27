@@ -111,9 +111,21 @@ def main():
         for name in ("stock.md5", "controller-icon.json"):
             shutil.copy2(prepared/name, output/name)
         args.output.mkdir(parents=True, exist_ok=True)
+        # Share the scene, icon and US/EU dependency recipe between profiles.
+        # Keep the original USA recipe at the root for existing builds.
+        init_hash = md5((stock/"init.json").read_bytes())
+        primary = init_hash == "b1835de274cae8465996916f09ed1f93"
+        dest = args.output if primary else args.output / init_hash
+        dest.mkdir(parents=True, exist_ok=True)
         for p in output.iterdir():
-            shutil.copy2(p, args.output/p.name)
-        print(f"UI recipe written to {args.output}")
+            if not primary and p.name in ("defaultscene.delta", "controller-icon.json", "dependencies.delta"):
+                common = args.output / p.name
+                if common.is_file() and common.read_bytes() == p.read_bytes():
+                    continue
+                if p.name != "dependencies.delta":
+                    raise ValueError("Generate the USA 2.0.13/14 recipe first; common resource mismatch")
+            shutil.copy2(p, dest/p.name)
+        print(f"UI recipe written to {dest}")
 
 if __name__ == "__main__":
     main()

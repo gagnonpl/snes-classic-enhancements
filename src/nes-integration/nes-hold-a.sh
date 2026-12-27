@@ -2,7 +2,6 @@
 # Only bind the launcher after all staged resources have been verified.
 set -eu
 export LC_ALL=C
-root=/usr/share/ui/snes-usa
 work=/tmp/nes-rewind-ui
 launcher=/usr/bin/clover-ui
 script=/etc/nes-integration/nes-hold-a.lua
@@ -28,7 +27,7 @@ prepare_ui() {
         dependencies.json > deps.tmp
     # Work on the verified compact scene structure. Clone only the native
     # glyph/label nodes; give every new node and component a distinct ID.
-    awk '
+    awk -v region="${2:-snes-usa}" '
     function clone(node, prefix) {
         if (gsub(/"id":"[0-9a-f]+-/, "\"id\":\"" prefix "-", node) != 2) exit 1
         return node
@@ -89,7 +88,12 @@ prepare_ui() {
         return substr(s,1,start-1) y "," label "," a "," slash substr(rest,last)
     }
     {
-        s = hud($0,"hud_locked","hud_item4_rollBack","icon_X_resume[.]png","@sys_resume_hud_Rollback","Rewind (or hold",")",1)
+        # The Japanese HUD font does not contain the full Latin alphabet.
+        # Use the stock Japanese replay term and explicitly label the A hold.
+        if (region == "shvc")
+            s = hud($0,"hud_locked","hud_item4_rollBack","icon_X_resume[.]png","@sys_resume_hud_Rollback","リプレイ または","長押し",1)
+        else
+            s = hud($0,"hud_locked","hud_item4_rollBack","icon_X_resume[.]png","@sys_resume_hud_Rollback","Rewind (or hold",")",1)
         s = hud(s,"hud_float","hud_item3_register","icon_Y_resume[.]png","@sys_resume_hud_Register","/","@sys_resume_hud_Register",2)
         print prompt(s)
     }
@@ -109,7 +113,14 @@ prepare_ui() {
 }
 
 case "${1:-start}" in
-    prepare-controller) prepare_ui /tmp/controller-ui-dev/ui; exit 0 ;;
+    prepare-controller)
+        # Called by S03 after it has verified the active stock UI.
+        if [ -f /usr/share/ui/shvc/init.json ]; then
+            prepare_ui /tmp/controller-ui-dev/ui shvc
+        else
+            prepare_ui /tmp/controller-ui-dev/ui
+        fi
+        exit 0 ;;
     start) ;;
     *) exit 0 ;;
 esac
@@ -122,18 +133,48 @@ skip() { echo "Skipping Hold A: $*"; exit 0; }
     /bin/clover-kachikachi --check-rewind || skip "unsupported emulator or stale helpers"
 [ "$(hash "$launcher")" = aef9e31b9b77f291413e5c1cdcbbb3a9 ] || skip "different launcher"
 [ ! -e /var/lib/clover/ui/init.json ] || skip "custom UI already active"
-[ -d "$root" ] || skip "missing SNES USA UI"
+root=
+for r in snes-usa snes-eur shvc; do
+    [ -f "/usr/share/ui/$r/init.json" ] || continue
+    [ -z "$root" ] || skip "multiple SNES UI roots"
+    root="/usr/share/ui/$r"
+done
+[ -n "$root" ] || skip "missing stock SNES UI"
+region=${root##*/}
+init_hash=$(hash "$root/init.json")
+deps_hash=a2c8d5885ba7d650300aae9d4f8d9695
+pad_hash=be81df1464b881831e6741ed7d2b1ad9
+patched_deps=46ceadfc28f80b84976caa4218029391
+patched_scene=2457ae42fb1a15c94b61d6d92868358b
+case "$region:$init_hash" in
+    snes-usa:b1835de274cae8465996916f09ed1f93)
+        patched_init=bd5b4f8a50c04929a4e13db4df0bc38f ;;
+    snes-usa:008f604320373287bfb86ce2aa391fa7)
+        patched_init=ab1b205812ad38d9b46443d3ed38f73a
+        pad_hash=2bd62d6108d2142f2e2dd52b318598cc ;;
+    snes-eur:4e73933783cb0513abf6f1dea635ba3f)
+        patched_init=e523d2a31dd0e14a9bc06f9f97f014bc ;;
+    snes-eur:fe4671569ab21bcd6826a130e970462b)
+        patched_init=0d6fc82b7d48a07357796d22b01811a7
+        pad_hash=2bd62d6108d2142f2e2dd52b318598cc ;;
+    shvc:ad7be206b07f14a1051510c41bbac3c8)
+        patched_init=891111bfc3386a4a5285629092029e45
+        deps_hash=539f2cc6757e388cfd1de29196aacffb
+        patched_deps=68e859cf1ab7c25c5ddd586e2bd4b0d6
+        patched_scene=e3fb210014cf8953616e037caf58f2d4 ;;
+    *) skip "unrecognized $region UI $init_hash" ;;
+esac
 if awk -v p="$launcher" '$5==p {found=1} END {exit !found}' /proc/self/mountinfo; then
     skip "launcher already mounted"
 fi
-(cd "$root" && md5sum -c - <<'SUMS'
-b1835de274cae8465996916f09ed1f93  init.json
-a2c8d5885ba7d650300aae9d4f8d9695  dependencies.json
+(cd "$root" && md5sum -c - <<SUMS
+$init_hash  init.json
+$deps_hash  dependencies.json
 c69cce6da91495e50367848f54e33fb3  resources/defaultscene.scn
 ca5156a1e25b47fa5a41ed4188ba3e98  resources/scripts/sys_resume_lockmode.lua
 500fb2b4fb0ca1044ac5ff5d9881b2b7  resources/scripts/sys_resume_floating_card.lua
 04b0f20f20b6cb19d9fed463d0787a65  resources/scripts/sys_resumedatalist.lua
-be81df1464b881831e6741ed7d2b1ad9  resources/scripts/app/clover_pad.lua
+$pad_hash  resources/scripts/app/clover_pad.lua
 63146bec01c164fb93e3730f936fab69  resources/scripts/gui/gui.lua
 SUMS
 ) || skip "unrecognized Clover resources"
@@ -151,14 +192,14 @@ done
 for f in "$root"/resources/scripts/*; do ln -s "$f" "$ui/resources/scripts/"; done
 cp "$root"/init.json "$root"/dependencies.json "$ui/"
 cp "$root/resources/defaultscene.scn" "$ui/resources/"
-prepare_ui "$ui"
-[ "$(json_hash init.json)" = bd5b4f8a50c04929a4e13db4df0bc38f ] || skip "unexpected script list"
-[ "$(json_hash dependencies.json)" = 46ceadfc28f80b84976caa4218029391 ] || skip "unexpected dependency count"
-[ "$(json_hash resources/defaultscene.scn)" = 2457ae42fb1a15c94b61d6d92868358b ] || skip "unexpected scene"
+prepare_ui "$ui" "$region"
+[ "$(json_hash init.json)" = "$patched_init" ] || skip "unexpected script list"
+[ "$(json_hash dependencies.json)" = "$patched_deps" ] || skip "unexpected dependency count"
+[ "$(json_hash resources/defaultscene.scn)" = "$patched_scene" ] || skip "unexpected scene"
 sed '/^bootapp_path=""/a\
 nes_hold_ui=/nonexistent\
 [ "$UI" != snes-usa ] || nes_hold_ui=/tmp/nes-rewind-ui/ui
-s|^for b in "/var/lib/clover/ui" |for b in "/var/lib/clover/ui" "$nes_hold_ui" |' "$launcher" > "$work/launcher"
+s|^for b in "/var/lib/clover/ui" |for b in "/var/lib/clover/ui" "$nes_hold_ui" |' "$launcher" | sed "s/!= snes-usa ]/!= $region ]/" > "$work/launcher"
 grep -Fq 'for b in "/var/lib/clover/ui" "$nes_hold_ui" ' "$work/launcher"
 sh -n "$work/launcher"
 chmod 755 "$work/launcher"

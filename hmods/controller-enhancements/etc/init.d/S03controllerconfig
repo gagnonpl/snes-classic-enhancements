@@ -4,7 +4,6 @@ set -eu
 export LC_ALL=C
 payload=/etc/controller-config
 libs=/usr/lib/controller-config
-root=/usr/share/ui/snes-usa
 # The existing NES integration prepare-controller entry point uses this path.
 work=/tmp/controller-ui-dev
 
@@ -28,10 +27,27 @@ case "${1:-start}" in
     *) exit 0 ;;
 esac
 
+# Pick the single installed stock SNES UI. Do not shadow an ambiguous layout.
+root=
+for r in snes-usa snes-eur shvc; do
+    [ -f "/usr/share/ui/$r/init.json" ] || continue
+    [ -z "$root" ] || { echo "Multiple SNES UI roots; refusing"; exit 1; }
+    root="/usr/share/ui/$r"
+done
+[ -n "$root" ] || { echo "No stock SNES UI"; exit 1; }
+init_hash=$(md5sum "$root/init.json" | cut -d ' ' -f 1)
+recipe="$payload/ui"
+if [ "$init_hash" != b1835de274cae8465996916f09ed1f93 ]; then
+    recipe="$recipe/$init_hash"
+fi
+[ -f "$recipe/stock.md5" ] || { echo "Unsupported UI $init_hash"; exit 1; }
+(cd "$root" && md5sum -c "$recipe/stock.md5")
+dependencies="$recipe/dependencies.delta"
+[ -f "$dependencies" ] || dependencies="$payload/ui/dependencies.delta"
+
 # Never write over an existing developer install or a prior boot attempt.
 mkdir -m 755 "$work" || { echo "Controller staging already exists; reboot first"; exit 1; }
 cd "$work"
-(cd "$root" && md5sum -c "$payload/ui/stock.md5")
 apply_delta() {
     # Stock resources are verified compact, single-line ASCII JSON.
     awk -v stock="$1" '
@@ -49,11 +65,11 @@ apply_delta() {
         { exit 1 }
     ' "$2" > "$3"
 }
-apply_delta "$root/init.json" "$payload/ui/init.delta" init.json
-apply_delta "$root/dependencies.json" "$payload/ui/dependencies.delta" dependencies.json
+apply_delta "$root/init.json" "$recipe/init.delta" init.json
+apply_delta "$root/dependencies.json" "$dependencies" dependencies.json
 apply_delta "$root/resources/defaultscene.scn" "$payload/ui/defaultscene.delta" defaultscene.scn
-md5sum -c "$payload/ui/patched.md5"
-cp "$payload/ui/stock.md5" "$payload/ui/controller-icon.json" .
+md5sum -c "$recipe/patched.md5"
+cp "$recipe/stock.md5" "$payload/ui/controller-icon.json" .
 cp "$payload/controller-icon.png" "$payload/controller_config.lua" .
 cp "$libs/controller-remap.so" "$libs/nes-controls.so" .
 # Existing developer installer performs verified, rollback-safe bind mounts.

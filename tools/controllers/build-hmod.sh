@@ -21,6 +21,17 @@ install -Dm755 "$module/etc/init.d/S03controllerconfig" "$stage/etc/init.d/S03co
 for f in stock.md5 patched.md5 init.delta dependencies.delta defaultscene.delta controller-icon.json; do
     install -Dm644 "$module/etc/controller-config/ui/$f" "$stage/etc/controller-config/ui/$f"
 done
+for profile in "$module/etc/controller-config/ui/"*/; do
+    [[ -d "$profile" ]] || continue
+    name=${profile%/}; name=${name##*/}
+    [[ "$name" =~ ^[0-9a-f]{32}$ ]] || continue
+    for f in stock.md5 patched.md5 init.delta; do
+        install -Dm644 "$profile/$f" "$stage/etc/controller-config/ui/$name/$f"
+    done
+    if [[ -f "$profile/dependencies.delta" ]]; then
+        install -Dm644 "$profile/dependencies.delta" "$stage/etc/controller-config/ui/$name/dependencies.delta"
+    fi
+done
 for f in controller_config.lua controller-icon.png; do
     install -Dm644 "$src/$f" "$stage/etc/controller-config/$f"
 done

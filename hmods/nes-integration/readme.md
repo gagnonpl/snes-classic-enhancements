@@ -1,7 +1,7 @@
 ---
 Name: Native NES Integration
 Category: SNES Classic
-Version: 1.0
+Version: 1.1
 Creator: Luke Gagnon
 Project page: <https://github.com/gagnonpl/snes-classic-enhancements>
 ---
@@ -17,6 +17,16 @@ Launch NES games directly from the SNES Classic's original menu using Nintendo's
 - Return to the menu using the physical RESET button or Hakchi's controller shortcut.
 - Share the SNES display settings
 - Optional button remapping and Quick Save/Load through the Button Mapping & Quick Save module.
+
+## Compatibility
+
+Supports the following consoles and firmware versions:
+
+- SNES Classic (North America): 2.0.7, 2.0.13, 2.0.14
+- SNES Classic Mini (Europe): 2.0.7, 2.0.14
+- Super Famicom Mini (Japan): 2.0.12
+
+European firmware 2.0.13 and Japanese firmware 2.0.14 have not been tested, but will likely work.
 
 ## Usage
 

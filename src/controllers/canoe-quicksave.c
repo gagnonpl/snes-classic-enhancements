@@ -1,6 +1,6 @@
-/* Controller enhancements: native Canoe quick save/load (development v6).
+/* Controller enhancements: native Canoe quick save/load.
  * Link with controller-remap.c, pad.c and quick-slot.c.
- * Tested target executable MD5: 3a9abc86ebb61283dd461adcf87284ee.
+ * Native entry points are selected by the exact executable revision.
  * Quicksave uses the selected native slot and preserves locked slots.
  * The old live rewind timeline is discarded after a successful restore.
  */
@@ -69,27 +69,92 @@ static int mapped(const void *p, size_t size, int writing)
     return ok;
 }
 
-/* The same native rollback context controls both gameplay recording and
- * the rewind UI. It switches from mode 2 (replay) to mode 1 (record)
- * when resuming at a checkpoint, including within the same process.
- * Read the live flag, not the initial command-line option. */
+/* The fixed mappings are valid only for the three audited non-PIE ARM
+ * executables. The size/FNV-1a fingerprint identifies the whole file; also
+ * compare native entry-point bytes with the executable before using them. */
+struct canoe_profile {
+    const char *name;
+    unsigned size;
+    uint64_t fingerprint;
+    uintptr_t poll_return, mode_code, context, core, settings;
+    uintptr_t shot, ticks, checkpoint, reset, pack, hash, load, next, capture;
+    int pack_six_args;
+};
+static const struct canoe_profile profiles[] = {
+    {
+        "USA/EUR 2.0.13/14", 1836012, UINT64_C(0x3dbdb051edd4da6a),
+        0xfd860, 0x1df2c, 0x223670, 0x1dff84, 0x1e20b4,
+        0x175fc, 0x16e0c, 0x20c40, 0x19eb94, 0x51e6c, 0x2c008,
+        0x51dd4, 0x37a08, 0x54d98, 0
+    }, {
+        "USA/EUR 2.0.7", 1863836, UINT64_C(0xb51ef72901909b9a),
+        0x103150, 0x1f104, 0x1e7420, 0x1e7424, 0x2d9af8,
+        0x175a4, 0x16db0, 0x22484, 0x1a58cc, 0x53764, 0x329c8,
+        0x536cc, 0x3bff4, 0x5678c, 0
+    }, {
+        "SHVC 2.0.12", 1863500, UINT64_C(0xb1a356324c106d56),
+        0x103294, 0x1f104, 0x1e8d04, 0x1e6ae0, 0x1e8bf8,
+        0x175a4, 0x16db0, 0x224a4, 0x1a566c, 0x4cb0c, 0x32bd8,
+        0x52f28, 0x3c1ac, 0x52fc0, 1
+    }
+};
+static const struct canoe_profile *profile;
+const unsigned canoe_profiles_abi_v1 = 1;
+
+static int code_matches(FILE *f, uintptr_t address, size_t len)
+{
+    unsigned char code[20];
+    return len <= sizeof code && mapped((void *)address,len,0) &&
+        !fseek(f,(long)(address-0x10000u),SEEK_SET) &&
+        fread(code,1,len,f)==len && !memcmp(code,(void *)address,len);
+}
+
+static int select_profile(void)
+{
+    static int checked;
+    if(checked)return profile!=NULL;
+    checked=1;
+    FILE *f=fopen("/proc/self/exe","rb");
+    if(!f)return 0;
+    uint64_t fingerprint=UINT64_C(14695981039346656037);
+    unsigned char block[4096];
+    size_t n, size=0;
+    while((n=fread(block,1,sizeof block,f))!=0) {
+        size+=n;
+        if(size>1863836u)goto done;
+        for(size_t i=0;i<n;++i)
+            fingerprint=(fingerprint^block[i])*UINT64_C(1099511628211);
+    }
+    if(ferror(f))goto done;
+    for(unsigned i=0;i<sizeof profiles/sizeof profiles[0];++i) {
+        const struct canoe_profile *p=&profiles[i];
+        if(size!=p->size || fingerprint!=p->fingerprint)continue;
+        const uintptr_t functions[]={p->poll_return,p->mode_code,p->shot,
+            p->checkpoint,p->reset,p->pack,p->hash,p->load,p->next,p->capture};
+        for(unsigned j=0;j<sizeof functions/sizeof functions[0];++j)
+            if(!code_matches(f,functions[j],16))goto done;
+        if(!code_matches(f,p->ticks,12) ||
+            !mapped((void *)p->context,4,0) ||
+            !mapped((void *)p->core,4,0) ||
+            !mapped((void *)p->settings,0x94,1))goto done;
+        profile=p;
+        report(p->name,getpid());
+        break;
+    }
+done:
+    fclose(f);
+    if(!profile)report("Unsupported Canoe executable or runtime signatures, PID",getpid());
+    return profile!=NULL;
+}
+
+/* The same native rollback context controls gameplay and the rewind UI.
+ * Read the live mode, not the initial command line. */
 int qs_native_controls_active(void)
 {
-    static const unsigned char mode_sig[] = {
-        0x70,0x56,0x03,0xe3, 0x22,0x50,0x40,0xe3,
-        0x00,0xc0,0x95,0xe5, 0xcc,0xe3,0x9c,0xe5,
-        0x02,0x00,0x5e,0xe3
-    };
-    static int verified, ctx_readable;
+    static int ctx_readable;
     static uintptr_t checked_ctx;
-    if(!verified) {
-        const void *code=(const void *)(uintptr_t)0x1df2c;
-        verified=mapped(code,sizeof mode_sig,0) &&
-            !memcmp(code,mode_sig,sizeof mode_sig) &&
-            mapped((const void *)(uintptr_t)0x223670,4,0) ? 1 : -1;
-    }
-    if(verified<0)return 1; /* unknown revision: preserve native controls */
-    uintptr_t ctx=*(const volatile uint32_t *)(uintptr_t)0x223670;
+    if(!select_profile())return 1; /* unknown revision: preserve native controls */
+    uintptr_t ctx=*(const volatile uint32_t *)profile->context;
     if(!ctx) {
         checked_ctx=0;
         return 0; /* no rollback context means ordinary gameplay */
@@ -107,7 +172,7 @@ static int screenshot(const char *path)
     static const unsigned char magic[] = {0x89, 'P', 'N', 'G', 13, 10, 26, 10};
     unsigned char header[8];
     void (*native_shot)(const char *, int) =
-        (void (*)(const char *, int))(uintptr_t)0x175fc;
+        (void (*)(const char *, int))(profile->shot);
 
     report("Calling native screenshot", 0);
     native_shot(path, 1);
@@ -129,9 +194,9 @@ static int screenshot(const char *path)
 
 static int playtime(const char *path)
 {
-    uint32_t (*get_ticks)(void)=(uint32_t (*)(void))(uintptr_t)0x16e0c;
-    const volatile uint32_t *base=(const volatile uint32_t *)(uintptr_t)0x1e20b4;
-    const volatile unsigned char *tracking=(const volatile unsigned char *)(uintptr_t)0x1e2144;
+    uint32_t (*get_ticks)(void)=(uint32_t (*)(void))(profile->ticks);
+    const volatile uint32_t *base=(const volatile uint32_t *)(profile->settings);
+    const volatile unsigned char *tracking=(const volatile unsigned char *)(profile->settings+0x90);
     if(!*tracking){report("Playtime tracking not active",0);return 0;}
     uint32_t elapsed=base[34]+(uint32_t)(get_ticks()-base[35])/1000;
     char time[32];int n=snprintf(time,sizeof time,"%u",(unsigned)elapsed);
@@ -140,9 +205,9 @@ static int playtime(const char *path)
 }
 static void restore_time(uint32_t seconds)
 {
-    uint32_t (*get_ticks)(void)=(uint32_t (*)(void))(uintptr_t)0x16e0c;
-    volatile uint32_t *base=(volatile uint32_t *)(uintptr_t)0x1e20b4;
-    if (*(const volatile unsigned char *)(uintptr_t)0x1e2144) {
+    uint32_t (*get_ticks)(void)=(uint32_t (*)(void))(profile->ticks);
+    volatile uint32_t *base=(volatile uint32_t *)(profile->settings);
+    if (*(const volatile unsigned char *)(profile->settings+0x90)) {
         base[34]=seconds;
         base[35]=get_ticks();
         report("Restored playtime seconds",seconds);
@@ -193,10 +258,24 @@ static int readable(const void *memory, size_t size)
     return ok;
 }
 
-typedef unsigned (*pack_fn)(void *, void *, unsigned);
+/* SHVC has the same v3 checkpoint format but exposes two metadata
+ * pointers and the core explicitly in its native six-argument packer.
+ * Mirror its stock compression wrapper without changing the ring entry. */
+static unsigned pack_entry(unsigned char *entry, unsigned char *encoded)
+{
+    unsigned char *data=entry+ENTRY_DATA;
+    if(profile->pack_six_args) {
+        typedef unsigned (*pack6_fn)(void *,void *,void *,void *,void *,unsigned);
+        void *core=(void *)(uintptr_t)*(const volatile uint32_t *)profile->core;
+        return ((pack6_fn)profile->pack)(data,core,data+META+372,
+                                       entry+475136+3696,encoded,PACK_CAPACITY);
+    }
+    typedef unsigned (*pack_fn)(void *,void *,unsigned);
+    return ((pack_fn)profile->pack)(data,encoded,PACK_CAPACITY);
+}
 
 static int export_ring(uintptr_t rollback, unsigned count, unsigned next,
-                       const unsigned char hash[20], pack_fn pack,
+                       const unsigned char hash[20],
                        unsigned char *encoded, const char *directory)
 {
     static const unsigned char magic[] = {
@@ -213,12 +292,12 @@ static int export_ring(uintptr_t rollback, unsigned count, unsigned next,
         report("Export physical ring index", index);
         unsigned size;
         const unsigned char *data;
-        /* Stock compression wrapper 0x3771c caches packed data when raw
+        /* The stock compression wrapper caches packed data when raw
          * flag is set. We pack into our own buffer instead, so the ring
          * flags and its compressed buffers are left unchanged. */
         if (entry[RAW_FLAG] == 1) {
             report("Serializing raw snapshot", i);
-            size = pack(entry + ENTRY_DATA, encoded, PACK_CAPACITY);
+            size = pack_entry(entry, encoded);
             data = encoded;
         } else if (entry[RAW_FLAG] == 0) {
             report("Copying cached compressed snapshot", i);
@@ -260,38 +339,13 @@ fail:
 
 static int rollback_snapshot(const char *stage)
 {
-    static const unsigned char checkpoint_sig[] = {
-        0xaf,0x39,0x80,0xe2,0x44,0x19,0x09,0xe3,
-        0xf0,0x4f,0x2d,0xe9,0x00,0x60,0xa0,0xe1
-    };
-    static const unsigned char reset_sig[] = {
-        0x38,0x40,0x2d,0xe9,0x00,0x50,0xa0,0xe1,
-        0xb0,0x43,0x90,0xe5,0x00,0x00,0x54,0xe3
-    };
-    static const unsigned char pack_sig[] = {
-        0x84,0x3f,0x0f,0xe3,0x02,0x07,0x52,0xe3,
-        0x1d,0x30,0x40,0xe3,0x00,0x00,0xa0,0x33
-    };
-    static const unsigned char hash_sig[] = {
-        0x30,0x40,0x2d,0xe9,0x0c,0xd0,0x4d,0xe2,
-        0x00,0x50,0xa0,0xe1,0x01,0x40,0xa0,0xe1
-    };
-    void (*checkpoint)(void *) = (void (*)(void *))(uintptr_t)0x20c40;
-    void (*reset_recording)(void *) = (void (*)(void *))(uintptr_t)0x19eb94;
-    unsigned (*pack)(void *, void *, unsigned) =
-        (unsigned (*)(void *, void *, unsigned))(uintptr_t)0x51e6c;
+    void (*checkpoint)(void *) = (void (*)(void *))profile->checkpoint;
+    void (*reset_recording)(void *) = (void (*)(void *))profile->reset;
     void (*sram_hash)(void *, const void *) =
-        (void (*)(void *, const void *))(uintptr_t)0x2c008;
+        (void (*)(void *, const void *))profile->hash;
 
-    if (memcmp((const void *)(uintptr_t)0x20c40, checkpoint_sig, sizeof checkpoint_sig) ||
-        memcmp((const void *)(uintptr_t)0x19eb94, reset_sig, sizeof reset_sig) ||
-        memcmp((const void *)(uintptr_t)0x51e6c, pack_sig, sizeof pack_sig) ||
-        memcmp((const void *)(uintptr_t)0x2c008, hash_sig, sizeof hash_sig)) {
-        report("Refusing: unexpected rollback function signatures", 0);
-        return 0;
-    }
-    uintptr_t core = *(const volatile uint32_t *)(uintptr_t)0x1dff84;
-    uintptr_t rollback = *(const volatile uint32_t *)(uintptr_t)0x223670;
+    uintptr_t core = *(const volatile uint32_t *)(profile->core);
+    uintptr_t rollback = *(const volatile uint32_t *)(profile->context);
     if (!core || (core & 3) || !rollback || (rollback & 3) ||
         !mapped((void *)rollback, RING_NEXT+4, 1) ||
         !mapped((void *)(core+311296+3528),4,0) ||
@@ -329,12 +383,12 @@ static int rollback_snapshot(const char *stage)
     unsigned char hash[20];
     int ok = 0;
     if (!encoded) goto done;
-    if (!*(const volatile unsigned char *)(uintptr_t)0x1e2109) {
+    if (!*(const volatile unsigned char *)(profile->settings+0x55)) {
         report("Refusing: native SRAM hashing not enabled", 0);
         goto done;
     }
 
-    /* Mirror the normal checkpoint path at 0x15ac00 / 0x15ac08.
+    /* Mirror the normal periodic checkpoint path.
      * The first call finalizes the previous input segment, then captures
      * the present state in the native ring; the second starts a new segment. */
     report("Calling native checkpoint", 0);
@@ -351,14 +405,14 @@ static int rollback_snapshot(const char *stage)
     }
 
     /* Match the stock writer's SRAM hash calculation for the latest
-     * checkpoint (at 0x15ad74). The native input segments carry their own
+     * checkpoint. The native input segments carry their own
      * native metadata; there is only one sram.hash file in the directory. */
     const void *sram = (const void *)(uintptr_t)
         *(const volatile uint32_t *)(core + 311296 + 3528);
     report("Calling native SRAM hash", 0);
     sram_hash(hash, sram);
     report("Native SRAM hash size", (long)sizeof hash);
-    ok = export_ring(rollback, *count, *next, hash, pack, encoded, stage);
+    ok = export_ring(rollback, *count, *next, hash, encoded, stage);
 
 done:
     free(encoded);
@@ -407,47 +461,22 @@ fail:
     return NULL;
 }
 
-static int signatures_ok(void)
-{
-    static const struct { uintptr_t addr; unsigned char bytes[16]; } sigs[] = {
-        {0x175fc, {0x00,0x00,0x51,0xe3,0x00,0x20,0xa0,0xe1,
-                   0xf0,0x4f,0x2d,0xe9,0x59,0xdf,0x4d,0xe2}},
-        {0x16e0c, {0x01,0xc6,0x8f,0xe2,0xbf,0xca,0x8c,0xe2,
-                   0x58,0xfb,0xbc,0xe5,0x00,0x00,0x00,0x00}},
-        {0x51dd4, {0x30,0x40,0x2d,0xe9,0x00,0x50,0x52,0xe2,
-                   0x2c,0xd0,0x4d,0xe2,0x15,0x00,0x00,0x1a}},
-        {0x37a08, {0xaf,0x39,0x80,0xe2,0xf0,0xc3,0x05,0xe3,
-                   0x03,0x3a,0x83,0xe2,0x07,0xc0,0x40,0xe3}},
-        {0x54d98, {0xf0,0x4f,0x2d,0xe9,0x84,0x4f,0x0f,0xe3,
-                   0x1d,0x40,0x40,0xe3,0x00,0x60,0xa0,0xe1}},
-        {0x19eb94, {0x38,0x40,0x2d,0xe9,0x00,0x50,0xa0,0xe1,
-                    0xb0,0x43,0x90,0xe5,0x00,0x00,0x54,0xe3}}
-    };
-    for (unsigned i = 0; i < sizeof sigs/sizeof sigs[0]; ++i) {
-        const void *p = (const void *)sigs[i].addr;
-        size_t len=sigs[i].addr==0x16e0c?12:sizeof sigs[i].bytes;
-        if (!mapped(p,len,0) || memcmp(p,sigs[i].bytes,len)) return 0;
-    }
-    return 1;
-}
-
 static void load_slot(const char *game, unsigned slot)
 {
-    /* Normal mode-1 startup uses this exact packed-state decoder through
-     * 0x1dafc. Its third argument is NULL, meaning restore the live core.
+    /* Normal mode-1 startup uses this exact packed-state decoder. Its third argument is NULL, meaning restore the live core.
      * It also performs the native payload integrity check. */
     int (*native_load)(const void *, unsigned, void *) =
-        (int (*)(const void *, unsigned, void *))(uintptr_t)0x51dd4;
-    /* The same reset/reseed sequence used by the debug loader 0x20a8c. */
+        (int (*)(const void *, unsigned, void *))(profile->load);
+    /* The same reset/reseed sequence used by the native debug loader. */
     unsigned char *(*next_entry)(void *) =
-        (unsigned char *(*)(void *))(uintptr_t)0x37a08;
-    void (*capture)(void *) = (void (*)(void *))(uintptr_t)0x54d98;
-    void (*reset_inputs)(void *) = (void (*)(void *))(uintptr_t)0x19eb94;
+        (unsigned char *(*)(void *))(profile->next);
+    void (*capture)(void *) = (void (*)(void *))(profile->capture);
+    void (*reset_inputs)(void *) = (void (*)(void *))(profile->reset);
 
     report("Requested slot", slot);
-    if (!mapped((const void *)(uintptr_t)0x223670, 4, 0)) return;
+    if (!mapped((const void *)(profile->context), 4, 0)) return;
     unsigned char *ctx = (unsigned char *)(uintptr_t)
-        *(const volatile uint32_t *)(uintptr_t)0x223670;
+        *(const volatile uint32_t *)(profile->context);
     if (!mapped(ctx, RING_NEXT+4, 1) || word(ctx+972) != 1 ||
         word(ctx+24) != 1) {
         report("Refusing: not in normal recording mode", 0); return;
@@ -525,9 +554,9 @@ static void save_slot(const char *game,unsigned slot)
 }
 static int recorder_active(void)
 {
-    if(!mapped((const void *)(uintptr_t)0x223670,4,0))return 0;
+    if(!mapped((const void *)(profile->context),4,0))return 0;
     unsigned char *ctx=(unsigned char *)(uintptr_t)
-        *(const volatile uint32_t *)(uintptr_t)0x223670;
+        *(const volatile uint32_t *)(profile->context);
     return mapped(ctx,RING_NEXT+4,1) && word(ctx+972)==1 && word(ctx+24)==1;
 }
 static void probe(void)
@@ -535,7 +564,7 @@ static void probe(void)
     const char *platform=getenv("CLOVER_CONTROLLER_PLATFORM");
     if(!platform || strcmp(platform,"snes"))return;
     if(!armed){
-        armed=signatures_ok()?1:-1;
+        armed=select_profile()?1:-1;
         report(armed==1?"Canoe quick save/load ready, PID":"Unsupported Canoe signatures, PID",getpid());
     }
     if(armed!=1)return;
@@ -567,7 +596,7 @@ int SDL_PollEvent(void *event)
     if(!real_poll)return 0;
     int rc=real_poll(event);
 #ifdef __arm__
-    if(!rc && caller==0xfd860)probe();
+    if(!rc && select_profile() && caller==profile->poll_return)probe();
 #endif
     return rc;
 }

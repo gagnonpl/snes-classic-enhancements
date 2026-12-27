@@ -1,7 +1,7 @@
 ---
 Name: Button Mapping & Quick Save
 Category: SNES Classic
-Version: 1.0
+Version: 1.1
 Creator: Luke Gagnon
 Project page: <https://github.com/gagnonpl/snes-classic-enhancements>
 ---
@@ -18,6 +18,16 @@ Adds a controller icon to the stock SNES Classic menu.
 - Controller Test for both players
 
 Quick Save/Load shortcuts use the last selected save slot, and respect locked slots.
+
+## Compatibility
+
+Supports the following consoles and firmware versions:
+
+- SNES Classic (North America): 2.0.7, 2.0.13, 2.0.14
+- SNES Classic Mini (Europe): 2.0.7, 2.0.14
+- Super Famicom Mini (Japan): 2.0.12
+
+European firmware 2.0.13 and Japanese firmware 2.0.14 have not been tested, but will likely work.
 
 ![Controller Config](https://raw.githubusercontent.com/gagnonpl/snes-classic-enhancements/master/screenshots/controller-config.png)
 ![Quick Save](https://raw.githubusercontent.com/gagnonpl/snes-classic-enhancements/master/screenshots/quick-save.png)
