@@ -82,7 +82,7 @@ When using an NES controller, press A to save a floating suspend point to an emp
 
 ### Limitations
 
-Rewind, gameplay demos and decorative SNES borders/frames are not implemented for NES games, since these are not supported by the NES emulator. Selecting rewind loads the ordinary suspend point instead.
+Decorative SNES borders/frames are not implemented for NES games.
 
 ### Distribution
 
