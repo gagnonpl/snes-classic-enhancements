@@ -1,7 +1,7 @@
 ---
 Name: Button Mapping & Quick Save
 Category: SNES Classic
-Version: 1.1
+Version: 1.2
 Creator: Luke Gagnon
 Project page: <https://github.com/gagnonpl/snes-classic-enhancements>
 ---

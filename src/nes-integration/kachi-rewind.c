@@ -13,9 +13,11 @@
 #include <errno.h>
 #include <dlfcn.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include "quick-slot.h"
+#include "kachi-frames.h"
 
 /* Kept in the dynamic symbol table so the launcher can reject a stale timer-only helper. */
 int kachi_rewind_abi_v2(void) { return 2; }
@@ -84,8 +86,9 @@ static uint32_t word(uintptr_t p)
 struct kachi_layout {
     uintptr_t app_vt, alt_vt, manager_vt, stream_vt;
     uintptr_t screenshot, f8, f9, queue_save, load_file, manager_kick, manager_slot;
-    uintptr_t bind_upload, bind_draw, texture_upload, swap, key, set_input;
+    uintptr_t bind_upload, bind_draw, texture_upload, quad_upload, game_draw, overlay_draw, swap, key, set_input;
     uintptr_t cut_start, cut_finish, reset_capture, free_checkpoint, poll_a, poll_b;
+    uintptr_t sram_gate, guest_unload;
     uint32_t screenshot_movw, reset_movw;
 };
 static const struct kachi_layout *layout;
@@ -93,19 +96,19 @@ static const struct kachi_layout nes_102_103 = {
     .app_vt=0x70a10u, .alt_vt=0x70ae0u, .manager_vt=0x67a58u, .stream_vt=0x66f40u,
     .screenshot=0x2a3ccu, .f8=0x371ccu, .f9=0x37218u, .queue_save=0x45238u,
     .load_file=0x446c0u, .manager_kick=0x15c88u, .manager_slot=0x35308u,
-    .bind_upload=0x35808u, .bind_draw=0x248a0u, .texture_upload=0x35838u, .swap=0x376c8u,
+    .bind_upload=0x35808u, .bind_draw=0x248a0u, .texture_upload=0x35838u, .quad_upload=0x35dd0u, .game_draw=0x37674u, .overlay_draw=0x37838u, .swap=0x376c8u,
     .key=0x417f0u, .set_input=0x1bda4u, .cut_start=0x37dfcu, .cut_finish=0x40aa4u,
     .reset_capture=0x4036cu, .free_checkpoint=0x3c81cu, .poll_a=0x2c504u,
-    .poll_b=0x2c5c8u, .screenshot_movw=0xe30cadc0u, .reset_movw=0xe30c5dc0u,
+    .poll_b=0x2c5c8u, .sram_gate=0x58c84u, .guest_unload=0x62bbcu, .screenshot_movw=0xe30cadc0u, .reset_movw=0xe30c5dc0u,
 };
 static const struct kachi_layout hvc_105_nes_107 = {
     .app_vt=0x6b4b0u, .alt_vt=0x6a7a8u, .manager_vt=0x70a60u, .stream_vt=0x70650u,
     .screenshot=0x25a2cu, .f8=0x3782cu, .f9=0x37878u, .queue_save=0, .load_file=0x478b0u,
     .manager_kick=0x15bfcu, .manager_slot=0x35960u, .bind_upload=0x35e60u,
-    .bind_draw=0x30d94u, .texture_upload=0x35e90u, .swap=0x37d28u, .key=0x55238u,
+    .bind_draw=0x30d94u, .texture_upload=0x35e90u, .quad_upload=0x36428u, .game_draw=0x37cd4u, .overlay_draw=0x37e98u, .swap=0x37d28u, .key=0x55238u,
     .set_input=0x1bdd8u, .cut_start=0x3845cu, .cut_finish=0x544ecu,
     .reset_capture=0x5f594u, .free_checkpoint=0x3f264u, .poll_a=0x29800u,
-    .poll_b=0x298c4u, .screenshot_movw=0xe30caed4u, .reset_movw=0xe30c5ed4u,
+    .poll_b=0x298c4u, .sram_gate=0x59720u, .guest_unload=0x64b48u, .screenshot_movw=0xe30caed4u, .reset_movw=0xe30c5ed4u,
 };
 static int screenshot(const char *path)
 {
@@ -195,6 +198,54 @@ static const struct kachi_layout *supported_binary(void)
     default:return NULL;
     }
 }
+/* Native ROM initialization deliberately zeros the backing-file enable
+   flag when either input capture mode is selected. For live recordings
+   only, retain the requested flag exactly as on an ordinary launch.
+   This runs before main, before any guest or display thread exists.
+   Replay must still start from its checkpoint, not the current SRAM. */
+static void enable_recording_sram(void)
+{
+    char dir[QS_PATH];
+    const char *ring=getenv("KACHI_RING_DIR");
+    if(!ring || !*ring || getenv("KACHI_REPLAY_PROBE"))return;
+    if(!qs_kachi_game_directory(dir,sizeof dir)){
+        report("SRAM recording fix skipped: unexpected backing path",0);
+        return;
+    }
+    static const uint32_t signature[]={
+        0xe35b0000u, /* cmp r11,#0: native capture mode */
+        0x13a0a000u, /* movne r10,#0: disable SRAM for capture */
+        0x020aa001u, /* andeq r10,r10,#1: ordinary enable flag */
+        0xe30b8b80u,0xe3408001u,0xe2890b6eu,
+        0xe1a01004u,0xe2800fe1u,0xe7c9a008u
+    };
+    uintptr_t gate=layout->sram_gate;
+    if(!mapped(gate,sizeof signature,0) ||
+       memcmp((const void *)gate,signature,sizeof signature)){
+        report("SRAM recording fix skipped: unexpected code",0);
+        return;
+    }
+    long page_size=sysconf(_SC_PAGESIZE);
+    if(page_size<=0){
+        report("SRAM recording fix: invalid page size",0);
+        return;
+    }
+    uintptr_t address=gate+4;
+    uintptr_t page=address-address%(uintptr_t)page_size;
+    if(mprotect((void *)page,(size_t)page_size,PROT_READ|PROT_WRITE)){
+        report("SRAM recording fix: mprotect failed",errno);
+        return;
+    }
+    /* andne r10,r10,#1: preserve opt-in rather than forcing on. */
+    *(volatile uint32_t *)address=0x120aa001u;
+    __builtin___clear_cache((char *)address,(char *)address+4);
+    if(mprotect((void *)page,(size_t)page_size,PROT_READ|PROT_EXEC)){
+        report("SRAM recording fix: cannot restore RX page",errno);
+        /* Do not run an emulator with an inaccessible code page. */
+        _exit(1);
+    }
+    report("Native SRAM enabled for live recording, PID",getpid());
+}
 /* Initialize before SDL starts the display thread. The launcher also
  * preloads the library in shell processes, which must just pass through. */
 __attribute__((constructor))
@@ -207,6 +258,10 @@ static void select_layout(void)
     const char *name=strrchr(exe,'/');
     if(!name || strcmp(name+1,"kachikachi"))return;
     layout=supported_binary();
+    if(layout){
+        enable_recording_sram();
+        kachi_frame_configure();
+    }
     if(!layout)report("Unsupported Kachikachi executable; shortcuts disabled, PID",getpid());
     else report(layout==&nes_102_103 ? "NES 1.0.2/1.0.3 layout, PID" :
                 "HVC 1.0.5/NES 1.0.7 layout, PID",getpid());
@@ -252,14 +307,14 @@ static void finish_save(uintptr_t app)
         if(rc>0){
             report("Quick save complete, slot",selected_slot);
             report("Snapshot playtime seconds",snapshot_time);
-            if(rc==2)report("Previous slot retained in .qsave-backup-slotN",selected_slot);
+            if(rc==2)report("Previous slot retained in .qsave-backup-slotN-*",selected_slot);
             return;
         }
         if(rc==-1){
             report("Quick save visible but disk sync failed; backup retained, slot",selected_slot);
             return;
         }
-        report("Commit refused/failed; old slot preserved or in .qsave-backup-slotN",selected_slot);
+        report("Commit refused/failed; old slot preserved or in .qsave-backup-slotN-*",selected_slot);
     }
     (void)qs_discard(stage);
     report("Quick save not committed",selected_slot);
@@ -480,12 +535,55 @@ void glTexImage2D(unsigned target,int level,int internalformat,int width,int hei
     }
     uintptr_t caller=(uintptr_t)__builtin_return_address(0);
     real(target,level,internalformat,width,height,border,format,type,pixels);
+    if(layout && target==GL_TEXTURE_2D && level==0 && caller==layout->texture_upload)
+        kachi_frame_sample(width,height,format,type,pixels);
     if(layout && target==GL_TEXTURE_2D && caller==layout->texture_upload &&
        __atomic_load_n(&display_active,__ATOMIC_ACQUIRE)){
         unsigned tex=__atomic_load_n(&upload_texture,__ATOMIC_ACQUIRE);
         if(tex)__atomic_store_n(&latest_texture,tex,__ATOMIC_RELEASE);
         __atomic_add_fetch(&display_uploads,1,__ATOMIC_RELAXED);
     }
+}
+/* Both verified layouts upload the game rectangle as four interleaved
+ * XY/UV vertices. Capture only that native quad, never other VBO uploads. */
+__attribute__((noinline))
+void glBufferData(unsigned target,intptr_t size,const void *data,unsigned usage)
+{
+    typedef void (*buffer_fn)(unsigned,intptr_t,const void *,unsigned);
+    static buffer_fn cached;
+    buffer_fn real=__atomic_load_n(&cached,__ATOMIC_ACQUIRE);
+    if(!real){
+        real=(buffer_fn)kachi_dlsym(RTLD_NEXT,"glBufferData");
+        if(!real)return;
+        __atomic_store_n(&cached,real,__ATOMIC_RELEASE);
+    }
+    if(layout && target==0x8892u && size==64 && data &&
+       (uintptr_t)__builtin_return_address(0)==layout->quad_upload)
+        kachi_frame_quad(data);
+    real(target,size,data,usage);
+}
+/* Only the actual guest draw (tail-called by the native renderer) and
+ * its optional TV overlay are fitted. Restore the viewport immediately;
+ * rewind, other UI draws and the emulator's game VBO stay untouched. */
+__attribute__((noinline))
+void glDrawArrays(unsigned mode,int first,int count)
+{
+    typedef void (*draw_fn)(unsigned,int,int);
+    static draw_fn cached;
+    draw_fn real=__atomic_load_n(&cached,__ATOMIC_ACQUIRE);
+    if(!real){
+        real=(draw_fn)kachi_dlsym(RTLD_NEXT,"glDrawArrays");
+        if(!real)return;
+        __atomic_store_n(&cached,real,__ATOMIC_RELEASE);
+    }
+    uintptr_t caller=(uintptr_t)__builtin_return_address(0);
+    int viewport[4];
+    int fitted=layout && mode==5 && first==0 && count==4 &&
+        (caller==layout->game_draw || caller==layout->overlay_draw) &&
+        !__atomic_load_n(&display_active,__ATOMIC_ACQUIRE) &&
+        kachi_frame_begin_guest(viewport);
+    real(mode,first,count);
+    if(fitted)kachi_frame_end_guest(viewport);
 }
 /* PNG atlas and fallback GLES2 rewind HUD.
  * Compiled inside the preload, never links to a newer GLES or SDL ABI.
@@ -1043,9 +1141,11 @@ void SDL_GL_SwapWindow(void *window)
     }
     if(!active){
         gate.engaged=0;
+        kachi_frame_draw(window);
         real(window);
         return;
     }
+    kachi_frame_skip();
     unsigned epoch=__atomic_load_n(&display_epoch,__ATOMIC_ACQUIRE);
     int paused=__atomic_load_n(&display_paused,__ATOMIC_ACQUIRE)!=0;
     int stepping=__atomic_load_n(&display_wait_step,__ATOMIC_ACQUIRE)!=0;
@@ -1233,6 +1333,7 @@ static int cancel_paths_ok(void)
    to a private directory. Preserve the original validated title identity
    for shortcut slot selection; never trust an arbitrary environment path. */
 static char replay_work[QS_PATH],replay_sram[QS_PATH];
+static int replay_sram_enabled;
 static int rewind_game_directory(void)
 {
     const char *work=getenv("KACHI_REPLAY_WORK");
@@ -1274,11 +1375,40 @@ static int rewind_game_directory(void)
     return 1;
 }
 
+/* Native guest unload checks this byte, then saves to the backing
+   filename which ROM initialization has already copied into the guest.
+   Do not load the backing file now: the selected checkpoint is authoritative.
+   Its private file will be published by replay_sram_cleanup on normal exit. */
+static int enable_resumed_sram(uintptr_t app)
+{
+    enum { SRAM_ENABLE=0x1c7d0, SRAM_FILENAME=0x1c7d4 };
+    uintptr_t unload=layout->guest_unload;
+    if(!replay_work[0] || !mapped(app,SRAM_FILENAME+4,1) ||
+       word(app)!=layout->app_vt ||
+       !mapped(layout->app_vt,44,0) ||
+       word(layout->app_vt+40)!=unload ||
+       !mapped(unload,44,0) ||
+       word(unload)!=0xe5903c60u ||
+       word(unload+24)!=0xe30c37d0u ||
+       word(unload+28)!=0xe3403001u ||
+       word(unload+32)!=0xe7d03003u)return 0;
+    uintptr_t filename=word(app+SRAM_FILENAME);
+    size_t length=strlen(replay_sram)+1;
+    if(!mapped(filename,length,0) ||
+       memcmp((const void *)filename,replay_sram,length))return 0;
+    *(volatile unsigned char *)(app+SRAM_ENABLE)=1;
+    return 1;
+}
+
 __attribute__((destructor))
 static void replay_sram_cleanup(void)
 {
     if(!replay_work[0])return;
     if(replay_finished && !replay_cancelled){
+        if(!replay_sram_enabled){
+            rmsg("Rewind backing file not published: SRAM enable failed; private copy retained");
+            return;
+        }
         int rc=qs_publish_backing_file(replay_sram,game);
         if(rc<=0){
             rmsg(rc<0?"Rewind backing file published but directory sync failed; private copy retained":
@@ -1465,6 +1595,9 @@ static void replay_probe(uintptr_t app)
         ((void (*)(void *,unsigned))(uintptr_t)layout->set_input)((void *)input,0);
         *(volatile uint32_t *)(rec+4)=0;
         *(volatile uint32_t *)(app+REPLAY_APP_MODE)=0;
+        replay_sram_enabled=enable_resumed_sram(app);
+        rmsg(replay_sram_enabled?"Native SRAM enabled after live resume":
+             "Native SRAM could not be enabled after live resume");
         replay_finished=1;
         __atomic_store_n(&display_active,0,__ATOMIC_RELEASE);
         resume_mask=held;

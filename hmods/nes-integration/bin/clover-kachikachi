@@ -30,6 +30,11 @@ timefile=""
 loadtime=""
 waitfd=""
 video_mode=""
+frame_path=""
+game_frame_path=""
+frame_hue=0
+frame_saturation=0
+frame_luminosity=0
 
 # Rotate through the original arguments once; preserve the unhandled arguments.
 while [ "$n" -gt 0 ]; do
@@ -41,7 +46,7 @@ while [ "$n" -gt 0 ]; do
         --rollback-output-dir|--rollback-input-dir|--save-time-path|\
         --load-time-path|--wait-transition-fd|--video-mode|\
         --title-code|--start-transition-fd|--finish-transition-fd|\
-        --rollback-mode|--decorative-frame-path)
+        --rollback-mode|--decorative-frame-path|--use-decorative-frame)
             if [ "$n" -le 0 ]; then
                 echo "Missing argument to $arg" >&2
                 exit 2
@@ -56,9 +61,16 @@ while [ "$n" -gt 0 ]; do
                 --load-time-path)      loadtime="$value" ;;
                 --wait-transition-fd)  waitfd="$value" ;;
                 --video-mode)          video_mode="$value" ;;
+                --decorative-frame-path) frame_path="$value" ;;
+                --use-decorative-frame) game_frame_path="$value" ;;
                 # The remaining flags are specific to Canoe.
             esac
             ;;
+        --decorative-frame-path=*) frame_path=${arg#*=} ;;
+        --use-decorative-frame=*) game_frame_path=${arg#*=} ;;
+        --decorative-frame-hue) frame_hue=1 ;;
+        --decorative-frame-saturation) frame_saturation=1 ;;
+        --decorative-frame-luminosity) frame_luminosity=1 ;;
         *)
             set -- "$@" "$arg"
             ;;
@@ -109,6 +121,17 @@ fi
 if [ -n "$timefile" ]; then
     export KACHI_LOAD_TIME="$loadtime"
     export KACHI_SAVE_TIME="$timefile"
+fi
+# Both frame paths are basenames without the PNG suffix. Match Canoe's
+# precedence: a selected Clover frame overrides a per-game frame, while
+# the first (no-frame) menu entry permits the per-game choice.
+[ -n "$frame_path" ] || frame_path="$game_frame_path"
+export KACHI_DECORATIVE_FRAME="$frame_path"
+export KACHI_DECORATIVE_FRAME_VIDEO_MODE="$video_mode"
+export KACHI_DECORATIVE_FRAME_HUE="$frame_hue"
+export KACHI_DECORATIVE_FRAME_SATURATION="$frame_saturation"
+export KACHI_DECORATIVE_FRAME_LUMINOSITY="$frame_luminosity"
+if [ -n "$timefile" ] || [ -n "$frame_path" ]; then
     export LD_PRELOAD="libdl.so.2:/usr/lib/kachi-playtime.so${LD_PRELOAD:+:$LD_PRELOAD}"
 fi
 
