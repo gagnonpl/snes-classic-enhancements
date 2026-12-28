@@ -20,8 +20,11 @@ The traditional way to run NES games on the SNES Classic is to install the NES C
 
 This module allows running NES games on the SNES Classic directly from its original menu using Nintendo's own NES Classic emulator, Kachikachi. Save states and display settings are fully integrated with the SNES Classic UI. No RetroArch or rebooting into the NES firmware is required.
 
-![](screenshots/save-state.png)
-![](screenshots/nes-rewind.png)
+| Mixed Library | Suspend Points Integration |
+|:---:|:---:|
+| ![](screenshots/mixed-library.png) | ![](screenshots/save-state.png) |
+| **NES Rewind** | **NES Decorative Frames** |
+| ![](screenshots/nes-rewind.png) | ![](screenshots/frame.png) |
 
 ### Features
 
@@ -30,7 +33,9 @@ This module allows running NES games on the SNES Classic directly from its origi
 - Integrated rewind functionality, with automatic recording of the last 40–50 seconds of gameplay. NES Classic controller supported.
 - Preserve cartridge saves.
 - Return to the menu using the physical RESET button or Hakchi's controller shortcut.
-- Share the SNES display settings
+- Share the SNES display settings: 4:3, Pixel Perfect and CRT Filter.
+- Support for all built-in SNES decorative frames around NES games, including dynamic color effects.
+- Support for custom frames, color masks and per-game frame selection.
 - Optional button remapping and Quick Save/Load through the Button Mapping & Quick Save module.
 - No modification of Nintendo's executables or the read-only firmware.
 
@@ -97,9 +102,33 @@ Rewind controls:
 
 When using an NES controller, press A to save a floating suspend point to an empty slot, or hold A to overwrite an existing one.
 
-### Limitations
+### Decorative Frames
 
-Decorative SNES borders/frames are not implemented for NES games.
+All built-in SNES Classic decorative frames are supported for NES games, including dynamic frames that react to the colors of the game.
+
+Custom frames installed through the Custom Backgrounds hmod are also supported, including dynamic color effects and masks.
+
+#### Per-game frames
+
+A custom frame can be assigned to an individual game by appending the following argument to its command line in Hakchi:
+
+```sh
+--use-decorative-frame /var/lib/clover/backgrounds/12_custom/12_custom_4_3
+```
+
+Specify the frame path without the `.png` extension. Select the appropriate frame variant for your display mode.
+
+The following optional arguments enable dynamic color effects:
+
+| Argument | Effect |
+| --- | --- |
+| `--decorative-frame-hue` | Dynamic hue |
+| `--decorative-frame-saturation` | Dynamic saturation |
+| `--decorative-frame-luminosity` | Dynamic luminosity |
+
+These effects can also be defined in the frame's `_options.txt` file. An optional `_mask.png` file controls which parts of the frame are affected.
+
+A frame selected through the Display menu takes precedence over the per-game frame. Select No Frame in the Display menu to use individual game frames.
 
 ### Distribution
 
@@ -150,6 +179,7 @@ Hakchi's existing `clover-kachikachi-wr` launches our `/bin/clover-kachikachi` w
 - **Display:** Convert `--video-mode` to Kachikachi's native `--graphic-filter` values: `crt720`, `gpu720` and `ppu`. Native NES launch arguments without `--video-mode` are preserved.
 - **Rewind:** Kachikachi's native input recording, playback and checkpoint functionality is used to maintain a rolling history of gameplay. Rewind data is stored alongside the native suspend point. A custom replay interface provides checkpoint navigation, playback controls and the ability to resume gameplay at a previous point.
 - **Controller navigation:** A Lua extension adds context-sensitive A-button actions to the suspend-point menu, allowing NES Classic controllers to save and rewind without X or Y buttons.
+- **Decorative frames:** An OpenGL ES rendering extension draws the selected frame around Kachikachi's game viewport, adapting its dimensions to the NES image. Dynamic color effects are derived from the game image and applied using the frame's color mask and options.
 
 The launch log is `/tmp/kachikachi-launch.log` (overwritten on each launch, lost on reboot).
 

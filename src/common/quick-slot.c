@@ -402,13 +402,12 @@ int qs_commit(const char *game_dir,unsigned slot,const char *stage)
     if (slot<1 || slot>4) return 0;
     snprintf(name,sizeof name,"suspendpoint%u",slot);
     if(!join(target,sizeof target,game_dir,name))return 0;
-    snprintf(name,sizeof name,".qsave-backup-slot%u",slot);
+    snprintf(name,sizeof name,".qsave-backup-slot%u-XXXXXX",slot);
     if(!join(backup,sizeof backup,game_dir,name) ||
        !join(sub,sizeof sub,stage,"rollback"))return 0;
-    /* Preserve any backup left by an interrupted commit. */
-    int fd=open(backup,O_RDONLY|O_NOFOLLOW|O_DIRECTORY);
-    if(fd>=0){close(fd);return 0;}
-    if(errno!=ENOENT)return 0;
+    /* Each transaction owns its own backup. A retained or interrupted
+       earlier backup must not block future saves or be overwritten. */
+    int fd;
     if (!qs_sync_dir(sub) || !qs_sync_dir(stage) || !qs_sync_dir(game_dir)) return 0;
     /* Re-read the lock & selection immediately before modifying the slot. */
     unsigned active=0;int locked=1;
@@ -418,7 +417,7 @@ int qs_commit(const char *game_dir,unsigned slot,const char *stage)
     if(had_old)close(fd);
     else if(errno!=ENOENT)return 0;
     if(had_old) {
-        if(mkdir(backup,0700))return 0;
+        if(!mkdtemp(backup))return 0;
         if(rename(target,backup)) {rmdir(backup);return 0;}
         if(!qs_sync_dir(game_dir))goto restore;
     }

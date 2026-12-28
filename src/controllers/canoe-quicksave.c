@@ -544,10 +544,10 @@ static void save_slot(const char *game,unsigned slot)
     if(ok){
         int rc=qs_commit(game,slot,stage);
         if(rc>0){report("Quick save complete, slot",slot);
-            if(rc==2)report("Previous slot retained in .qsave-backup-slotN",slot);
+            if(rc==2)report("Previous slot retained in .qsave-backup-slotN-*",slot);
             return;}
         if(rc==-1){report("Quick save visible but disk sync failed; backup retained, slot",slot);return;}
-        report("Commit refused/failed; old slot preserved or in .qsave-backup-slotN",slot);
+        report("Commit refused/failed; old slot preserved or in .qsave-backup-slotN-*",slot);
     }
     (void)qs_discard(stage);
     report("Quick save not committed",slot);

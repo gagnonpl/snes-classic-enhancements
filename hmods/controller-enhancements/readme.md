@@ -1,7 +1,7 @@
 ---
 Name: Button Mapping & Quick Save
 Category: SNES Classic
-Version: 1.1
+Version: 1.2
 Creator: Luke Gagnon
 Project page: <https://github.com/gagnonpl/snes-classic-enhancements>
 ---
@@ -29,7 +29,4 @@ Supports the following consoles and firmware versions:
 
 European firmware 2.0.13 and Japanese firmware 2.0.14 have not been tested, but will likely work.
 
-![Controller Config](https://raw.githubusercontent.com/gagnonpl/snes-classic-enhancements/master/screenshots/controller-config.png)
-![Quick Save](https://raw.githubusercontent.com/gagnonpl/snes-classic-enhancements/master/screenshots/quick-save.png)
-![Button Mapping](https://raw.githubusercontent.com/gagnonpl/snes-classic-enhancements/master/screenshots/button-mapping.png)
-![Controller Test](https://raw.githubusercontent.com/gagnonpl/snes-classic-enhancements/master/screenshots/controller-test.png)
+![](https://raw.githubusercontent.com/gagnonpl/snes-classic-enhancements/master/screenshots/button-mapping-quick-save.png)
