@@ -2,8 +2,8 @@
 # Refuse host binaries or helpers requiring a newer glibc on the Mini.
 set -euo pipefail
 export LC_ALL=C
-[[ $# = 2 ]] || { echo "Usage: $0 CONTROLLER_REMAP_SO NES_CONTROLS_SO" >&2; exit 2; }
-for lib in "$@"; do
+[[ $# = 3 ]] || { echo "Usage: $0 CONTROLLER_REMAP_SO NES_CONTROLS_SO UI_MERGE" >&2; exit 2; }
+for lib in "$1" "$2"; do
     [[ -s "$lib" ]] || { echo "Missing helper: $lib" >&2; exit 1; }
     header=$(readelf -h "$lib")
     if ! grep -q 'Class: *ELF32' <<<"$header" ||
@@ -32,4 +32,22 @@ grep -qx clover_controller_settings_v1 <<<"$nes" || { echo "Missing NES settings
 if grep -q '^SDL_' <<<"$nes"; then
     echo "NES policy must not export SDL hooks" >&2; exit 1
 fi
-echo "Controller helpers passed architecture, symbol and glibc checks."
+merge=$3
+[[ -s "$merge" ]] || { echo "Missing UI merger; run build-helpers.sh first" >&2; exit 1; }
+header=$(readelf -h "$merge")
+if ! grep -q 'Class: *ELF32' <<<"$header" ||
+   ! grep -q 'Machine: *ARM *$' <<<"$header" ||
+   ! grep -q 'Type: *EXEC' <<<"$header" ||
+   ! grep -q 'hard-float ABI' <<<"$header"; then
+    echo "Expected a static ARM32 hard-float executable: $merge" >&2; exit 1
+fi
+if readelf -l "$merge" | grep -qE 'INTERP|DYNAMIC'; then
+    echo "UI merger must not require a dynamic loader: $merge" >&2; exit 1
+fi
+# If the toolchain declares a Linux ABI minimum, the Mini's 3.4 kernel
+# must meet it. This protects static builds made with newer toolchains.
+kernel_abi=$(readelf -n "$merge" | sed -n 's/.*OS: Linux, ABI: //p' | head -n 1)
+if [[ -n "$kernel_abi" && "$(printf '%s\n' "$kernel_abi" 3.4.113 | sort -V | tail -n 1)" != 3.4.113 ]]; then
+    echo "UI merger requires Linux $kernel_abi, newer than the Mini's kernel" >&2; exit 1
+fi
+echo "Controller helpers passed architecture, symbol, static-link and glibc checks."

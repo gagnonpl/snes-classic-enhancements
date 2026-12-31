@@ -214,3 +214,9 @@ From the repository directory:
 ./tools/controllers/build-hmod.sh
 ```
 The resulting package is `hmods/controller-enhancements.hmod`.
+
+## Testing
+
+Special thanks to **AxelStone** for testing on European
+hardware and helping diagnose compatibility issues with
+third-party HMODs.

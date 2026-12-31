@@ -35,19 +35,50 @@ for r in snes-usa snes-eur shvc; do
     root="/usr/share/ui/$r"
 done
 [ -n "$root" ] || { echo "No stock SNES UI"; exit 1; }
-init_hash=$(md5sum "$root/init.json" | cut -d ' ' -f 1)
-recipe="$payload/ui"
-if [ "$init_hash" != b1835de274cae8465996916f09ed1f93 ]; then
-    recipe="$recipe/$init_hash"
+hash() { md5sum "$1" | cut -d ' ' -f 1; }
+recipe_for() {
+    [ -f "$1/init.json" ] || return 1
+    init_hash=$(hash "$1/init.json")
+    profile="$payload/ui"
+    if [ "$init_hash" != b1835de274cae8465996916f09ed1f93 ]; then
+        profile="$profile/$init_hash"
+    fi
+    [ -f "$profile/stock.md5" ] || return 1
+    printf '%s\n' "$profile"
+}
+
+# Fast path: the live UI is still exactly the known stock version. This
+# also works when an alternate firmware has no matching /var/squashfs.
+if recipe=$(recipe_for "$root") &&
+   (cd "$root" && md5sum -c "$recipe/stock.md5" >/dev/null 2>&1); then
+    stock="$root"
+else
+    # Another module changed the live UI. Use the verified, read-only
+    # firmware copy to reconstruct our intended edits, never the live
+    # file's offsets. Reject an unrecognized/missing firmware baseline.
+    stock="/var/squashfs$root"
+    recipe=$(recipe_for "$stock") || {
+        echo "Unsupported UI: no matching stock recipe for $stock"; exit 1;
+    }
+    echo "Live UI differs from stock; using $stock as merge baseline"
 fi
-[ -f "$recipe/stock.md5" ] || { echo "Unsupported UI $init_hash"; exit 1; }
-(cd "$root" && md5sum -c "$recipe/stock.md5")
+(cd "$stock" && md5sum -c "$recipe/stock.md5")
+
+# The controller Lua still relies on the supported native menu script.
+# Unlike the three JSON resources, this script is not structurally merged.
+(cd "$root" &&
+    grep '  resources/scripts/sys_menubaru.lua$' "$recipe/stock.md5" | md5sum -c -) || {
+    echo "Unsupported live menu script; controller configuration skipped"; exit 1;
+}
 dependencies="$recipe/dependencies.delta"
 [ -f "$dependencies" ] || dependencies="$payload/ui/dependencies.delta"
 
 # Never write over an existing developer install or a prior boot attempt.
 mkdir -m 755 "$work" || { echo "Controller staging already exists; reboot first"; exit 1; }
 cd "$work"
+# Verify this exact live snapshot again before installing any bind mounts.
+(cd "$root" && md5sum init.json dependencies.json resources/defaultscene.scn \
+    resources/scripts/sys_menubaru.lua) > "$work/live.md5"
 apply_delta() {
     # Stock resources are verified compact, single-line ASCII JSON.
     awk -v stock="$1" '
@@ -65,10 +96,23 @@ apply_delta() {
         { exit 1 }
     ' "$2" > "$3"
 }
-apply_delta "$root/init.json" "$recipe/init.delta" init.json
-apply_delta "$root/dependencies.json" "$dependencies" dependencies.json
-apply_delta "$root/resources/defaultscene.scn" "$payload/ui/defaultscene.delta" defaultscene.scn
+apply_delta "$stock/init.json" "$recipe/init.delta" init.json
+apply_delta "$stock/dependencies.json" "$dependencies" dependencies.json
+apply_delta "$stock/resources/defaultscene.scn" "$payload/ui/defaultscene.delta" defaultscene.scn
 md5sum -c "$recipe/patched.md5"
+
+# Merge only resources that actually differ. The ordinary stock path
+# retains byte-identical output and does not need to run the JSON helper.
+for relative in init.json dependencies.json resources/defaultscene.scn; do
+    name=${relative##*/}
+    if [ "$(hash "$root/$relative")" != "$(hash "$stock/$relative")" ]; then
+        echo "Merging live $relative"
+        "$libs/ui-merge" "$stock/$relative" "$work/$name" "$root/$relative" "$work/$name.merged" || {
+            echo "Could not safely merge $relative; no mounts installed"; exit 1;
+        }
+        mv "$work/$name.merged" "$work/$name"
+    fi
+done
 cp "$recipe/stock.md5" "$payload/ui/controller-icon.json" .
 cp "$payload/controller-icon.png" "$payload/controller_config.lua" .
 cp "$libs/controller-remap.so" "$libs/nes-controls.so" .

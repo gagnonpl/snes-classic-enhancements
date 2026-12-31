@@ -22,8 +22,11 @@ esac
 [ ! -e /var/lib/clover/ui/init.json ] || {
     echo "Custom Clover UI already active. No mounts installed." >&2; exit 1
 }
-[ "$(md5sum /usr/bin/clover-canoe-shvc | cut -d ' ' -f 1)" = be072eb15d6dcc1eb95ffe90c6926b9d ] || {
-    echo "Unsupported Canoe launcher. No mounts installed." >&2; exit 1
+# The Canoe binary still needs an exact supported signature. Its shell
+# launcher may have been extended by RetroArch or another hmod.
+canoe_exec='^[[:blank:]]*exec[[:blank:]][[:blank:]]*canoe-shvc[[:blank:]][[:blank:]]*'
+[ "$(grep -c "$canoe_exec" /usr/bin/clover-canoe-shvc)" = 1 ] || {
+    echo "Unsupported Canoe launcher: expected one exec canoe-shvc invocation. No mounts installed." >&2; exit 1
 }
 # Reuse the NES launcher's UI directory if its verified overlay is active.
 ui_target=/usr/bin/clover-ui
@@ -56,7 +59,19 @@ for r in snes-usa snes-eur shvc; do
 done
 [ -n "$root" ] || { echo "No stock SNES UI"; exit 1; }
 region=${root##*/}
-(cd "$root" && md5sum -c "$work/stock.md5")
+# The developer build still uses the verified stock manifest. The hmod
+# supplies a live-input manifest after verifying the stock recipe and
+# merging modified JSON, so we can check that its inputs did not change.
+checks="$work/stock.md5"
+[ ! -f "$work/live.md5" ] || checks="$work/live.md5"
+(cd "$root" && md5sum -c "$checks")
+# Refuse conflicting files rather than shadowing them or copying over a
+# symlink into another module's resources.
+for f in resources/scripts/controller_config.lua resources/sprites/controller-icon.png resources/sprites/controller-icon.json; do
+    if [ -e "$root/$f" ] || [ -L "$root/$f" ]; then
+        echo "Conflicting controller resource: $f. No mounts installed." >&2; exit 1
+    fi
+done
 [ ! -e "$work/ui" ] || { echo "Remove stale $work/ui or reboot";exit 1; }
 mkdir -p "$work/ui/resources/scripts" "$work/ui/resources/sprites"
 for f in "$root"/*; do
@@ -95,7 +110,7 @@ else
     ui_source="$work/ui"
 fi
 # Add preload only to the real emulator launch, leaving the UI and other processes untouched.
-sed '/^exec canoe-shvc /i\export CLOVER_CONTROLLER_PLATFORM=snes\nexport LD_PRELOAD="libdl.so.2:/tmp/controller-ui-dev/controller-remap.so${LD_PRELOAD:+:$LD_PRELOAD}"' /usr/bin/clover-canoe-shvc > "$work/canoe"
+sed '/^[[:blank:]]*exec[[:blank:]][[:blank:]]*canoe-shvc[[:blank:]][[:blank:]]*/i\export CLOVER_CONTROLLER_PLATFORM=snes\nexport LD_PRELOAD="libdl.so.2:/tmp/controller-ui-dev/controller-remap.so${LD_PRELOAD:+:$LD_PRELOAD}"' /usr/bin/clover-canoe-shvc > "$work/canoe"
 grep -Fq 'CLOVER_CONTROLLER_PLATFORM=snes' "$work/canoe"
 if [ "$nes" = 1 ]; then
     sed '/^exec \/bin\/unblock-signals /i\export CLOVER_CONTROLLER_PLATFORM=nes\nexport LD_PRELOAD="/tmp/controller-ui-dev/nes-controls.so${LD_PRELOAD:+:$LD_PRELOAD}"' /bin/clover-kachikachi > "$work/kachi"

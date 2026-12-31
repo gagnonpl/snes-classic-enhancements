@@ -11,7 +11,7 @@ out=${1:-$repo/hmods/button-mapping-quicksave.hmod}
     echo "Usage: $0 [OUTPUT.hmod]" >&2; exit 2
 }
 libs="$module/usr/lib/controller-config"
-bash "$here/verify-helpers.sh" "$libs/controller-remap.so" "$libs/nes-controls.so"
+bash "$here/verify-helpers.sh" "$libs/controller-remap.so" "$libs/nes-controls.so" "$libs/ui-merge"
 stage=$(mktemp -d)
 chmod 755 "$stage"
 tmpout=""
@@ -39,6 +39,7 @@ install -Dm755 "$src/install.sh" "$stage/etc/controller-config/install.sh"
 for f in controller-remap.so nes-controls.so; do
     install -Dm644 "$libs/$f" "$stage/usr/lib/controller-config/$f"
 done
+install -Dm755 "$libs/ui-merge" "$stage/usr/lib/controller-config/ui-merge"
 tmpout=$(mktemp "$(dirname "$out")/.controller-config.XXXXXXXX")
 tar --owner=0 --group=0 --numeric-owner -czf "$tmpout" -C "$stage" .
 chmod 644 "$tmpout"

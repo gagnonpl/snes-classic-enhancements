@@ -1,7 +1,7 @@
 ---
 Name: Native NES Integration
 Category: SNES Classic
-Version: 1.2
+Version: 1.3
 Creator: Luke Gagnon
 Project page: <https://github.com/gagnonpl/snes-classic-enhancements>
 ---
