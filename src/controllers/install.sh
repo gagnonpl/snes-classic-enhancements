@@ -30,11 +30,19 @@ canoe_exec='^[[:blank:]]*exec[[:blank:]][[:blank:]]*canoe-shvc[[:blank:]][[:blan
 }
 # Reuse the NES launcher's UI directory if its verified overlay is active.
 ui_target=/usr/bin/clover-ui
+hakchi_clover=0
 if [ -d /tmp/nes-rewind-ui/ui ] && [ -f /etc/init.d/S02nesholda ] &&
    grep -Fq 'nes_hold_ui=/tmp/nes-rewind-ui/ui' /usr/bin/clover-ui; then
     ui_target=/tmp/nes-rewind-ui/ui
-elif [ "$(md5sum /usr/bin/clover-ui | cut -d ' ' -f 1)" != aef9e31b9b77f291413e5c1cdcbbb3a9 ]; then
-    echo "Unsupported Clover launcher. No mounts installed." >&2; exit 1
+else
+    clover_md5=$(md5sum /usr/bin/clover-ui | cut -d ' ' -f 1)
+    case "$clover_md5" in
+        aef9e31b9b77f291413e5c1cdcbbb3a9) ;; # Stock launcher
+        897643d20b924ffd781dd1ab1a32cf69) hakchi_clover=1 ;; # Hakchi SNES wrapper
+        *)
+            echo "Unsupported Clover launcher: $clover_md5. No mounts installed." >&2
+            exit 1 ;;
+    esac
 fi
 paths="$ui_target /usr/bin/clover-canoe-shvc"
 # Only add the optional policy to a compatible NES launcher.
@@ -48,7 +56,18 @@ if [ -x /bin/clover-kachikachi ] && [ -x /bin/clover-kachikachi.orig ] &&
 fi
 for target in $paths; do
     if awk -v p="$target" '$5==p {found=1} END {exit !found}' /proc/self/mountinfo; then
-        echo "Already mounted: $target. Reboot first." >&2;exit 1
+        # Permit exactly one known Hakchi SNES-launcher bind mount.
+        # Do not accept arbitrary layers just because that source occurs
+        # somewhere below the active launcher in a mount stack.
+        if [ "$target" = /usr/bin/clover-ui ] && [ "$hakchi_clover" = 1 ] &&
+           awk -v p="$target" '
+               $5==p {count++; if ($4=="/hakchi/rootfs/usr/bin/clover-ui-snes") known++}
+               END {exit !(count==1 && known==1)}
+           ' /proc/self/mountinfo; then
+            echo "Existing Hakchi Clover mount detected; layering controller launcher"
+        else
+            echo "Already mounted: $target. Reboot first." >&2; exit 1
+        fi
     fi
 done
 root=
