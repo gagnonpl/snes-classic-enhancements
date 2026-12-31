@@ -5,36 +5,40 @@ p=argparse.ArgumentParser()
 p.add_argument("stock", type=pathlib.Path, help="directory containing init.json and resources/")
 p.add_argument("output", type=pathlib.Path)
 p.add_argument("--icon", type=pathlib.Path,
-               default=pathlib.Path(__file__).with_name("controller-icon.png"),
-               help="original 24x24 PNG, default: controller-icon.png beside this script")
+               help="original 24x24 PNG (default: choose by stock UI region)")
 a=p.parse_args()
-try:
-    icon_bytes=a.icon.read_bytes()
-except OSError as e:
-    p.error(str(e))
-if (len(icon_bytes)<33 or icon_bytes[:16]!=b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
-        or struct.unpack(">II",icon_bytes[16:24])!=(24,24)):
-    p.error("Controller icon must be a 24x24 PNG: "+str(a.icon))
 # The scene and menu scripts are identical; init/dependencies vary by region.
 profiles = {
-    "b1835de274cae8465996916f09ed1f93": "a2c8d5885ba7d650300aae9d4f8d9695", # USA 2.0.13/14
-    "008f604320373287bfb86ce2aa391fa7": "a2c8d5885ba7d650300aae9d4f8d9695", # USA 2.0.7
-    "4e73933783cb0513abf6f1dea635ba3f": "a2c8d5885ba7d650300aae9d4f8d9695", # EUR 2.0.14
-    "fe4671569ab21bcd6826a130e970462b": "a2c8d5885ba7d650300aae9d4f8d9695", # EUR 2.0.7
-    "ad7be206b07f14a1051510c41bbac3c8": "539f2cc6757e388cfd1de29196aacffb", # SHVC 2.0.12
+    "b1835de274cae8465996916f09ed1f93": ("snes-usa", "a2c8d5885ba7d650300aae9d4f8d9695"), # USA 2.0.13/14
+    "008f604320373287bfb86ce2aa391fa7": ("snes-usa", "a2c8d5885ba7d650300aae9d4f8d9695"), # USA 2.0.7
+    "4e73933783cb0513abf6f1dea635ba3f": ("snes-eur", "a2c8d5885ba7d650300aae9d4f8d9695"), # EUR 2.0.14
+    "fe4671569ab21bcd6826a130e970462b": ("snes-eur", "a2c8d5885ba7d650300aae9d4f8d9695"), # EUR 2.0.7
+    "ad7be206b07f14a1051510c41bbac3c8": ("shvc", "539f2cc6757e388cfd1de29196aacffb"), # SHVC 2.0.12
 }
 init_hash=hashlib.md5((a.stock/"init.json").read_bytes()).hexdigest()
 if init_hash not in profiles:
     p.error("Unsupported stock init.json: "+init_hash)
+region, dependencies_hash = profiles[init_hash]
 expected={
     "init.json":init_hash,
-    "dependencies.json":profiles[init_hash],
+    "dependencies.json":dependencies_hash,
     "resources/defaultscene.scn":"c69cce6da91495e50367848f54e33fb3",
     "resources/scripts/sys_menubaru.lua":"08ed965449efc38fbf25492860f5a42f",
 }
 for path,md5 in expected.items():
     if hashlib.md5((a.stock/path).read_bytes()).hexdigest()!=md5:
         p.error("Unsupported stock resource: "+path)
+# The developer dump is identified by its init.json checksum because the
+# source directory or extracted archive need not be named after the region.
+icon_path = a.icon or pathlib.Path(__file__).with_name(
+    "controller-icon.png" if region == "snes-usa" else "controller-icon-eur.png")
+try:
+    icon_bytes=icon_path.read_bytes()
+except OSError as e:
+    p.error(str(e))
+if (len(icon_bytes)<33 or icon_bytes[:16]!=b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+        or struct.unpack(">II",icon_bytes[16:24])!=(24,24)):
+    p.error("Controller icon must be a 24x24 PNG: "+str(icon_path))
 serial = 0
 def uid():
     global serial

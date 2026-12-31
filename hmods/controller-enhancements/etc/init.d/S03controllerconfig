@@ -114,7 +114,13 @@ for relative in init.json dependencies.json resources/defaultscene.scn; do
     fi
 done
 cp "$recipe/stock.md5" "$payload/ui/controller-icon.json" .
-cp "$payload/controller-icon.png" "$payload/controller_config.lua" .
+# Both icons use the same 24x24 sprite definition and resource path.
+case "${root##*/}" in
+    snes-usa) icon=controller-icon.png ;;
+    snes-eur|shvc) icon=controller-icon-eur.png ;;
+esac
+cp "$payload/$icon" controller-icon.png
+cp "$payload/controller_config.lua" .
 cp "$libs/controller-remap.so" "$libs/nes-controls.so" .
 # Existing developer installer performs verified, rollback-safe bind mounts.
 sh "$payload/install.sh"

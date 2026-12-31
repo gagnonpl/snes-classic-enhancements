@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix="controller-merge-test-") as scratch:
                     "-o", str(libs/"ui-merge")], check=True)
     for name in ("controller-remap.so", "nes-controls.so"):
         (libs/name).write_text("placeholder")
-    for name in ("controller_config.lua", "controller-icon.png"):
+    for name in ("controller_config.lua", "controller-icon.png", "controller-icon-eur.png"):
         shutil.copyfile(ROOT/"src/controllers"/name, payload/name)
 
     def mock_boot():
@@ -79,11 +79,12 @@ with tempfile.TemporaryDirectory(prefix="controller-merge-test-") as scratch:
         s = s.replace("/usr/share/ui/", f"{liveroot}/")
         (tmp/"boot").write_text(s)
 
+        (payload/"install.sh").write_text(
+            f'#!/bin/sh\nset -eu\n(cd "{live}" && md5sum -c "{work}/live.md5")\n'
+            f'touch "{tmp}/installed"\n'
+        )
+
     mock_boot()
-    (payload/"install.sh").write_text(
-        f'#!/bin/sh\nset -eu\n(cd "{live}" && md5sum -c "{work}/live.md5")\n'
-        f'touch "{tmp}/installed"\n'
-    )
 
     def reset(*, baseline=True):
         shutil.rmtree(work, ignore_errors=True)
@@ -107,6 +108,7 @@ with tempfile.TemporaryDirectory(prefix="controller-merge-test-") as scratch:
     reset(baseline=False)
     log = boot()
     assert "Merging live" not in log
+    assert digest(work/"controller-icon.png") == digest(payload/"controller-icon.png")
     expected = {}
     for line in (payload/"ui/patched.md5").read_text().splitlines():
         md5, name = line.split()
@@ -183,3 +185,16 @@ with tempfile.TemporaryDirectory(prefix="controller-merge-test-") as scratch:
     (live/FILES[2]).write_text('{"rootWorldNode":{},"rootWorldNode":{}}')
     assert "duplicate object key" in boot(False)
     print("PASS ambiguous JSON refused")
+
+
+    # The runtime icon follows the installed UI directory, not language or
+    # asset hashes. Reuse the USA fixture under the other root names solely
+    # to exercise this branch; these are not regional firmware tests.
+    for region in ("snes-eur", "shvc"):
+        shutil.rmtree(live)
+        live = liveroot / region
+        mock_boot()
+        reset(baseline=False)
+        boot()
+        assert digest(work/"controller-icon.png") == digest(payload/"controller-icon-eur.png")
+        print(f"PASS regional icon staging: {region}")

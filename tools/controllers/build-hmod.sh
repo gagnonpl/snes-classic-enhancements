@@ -32,7 +32,7 @@ for profile in "$module/etc/controller-config/ui/"*/; do
         install -Dm644 "$profile/dependencies.delta" "$stage/etc/controller-config/ui/$name/dependencies.delta"
     fi
 done
-for f in controller_config.lua controller-icon.png; do
+for f in controller_config.lua controller-icon.png controller-icon-eur.png; do
     install -Dm644 "$src/$f" "$stage/etc/controller-config/$f"
 done
 install -Dm755 "$src/install.sh" "$stage/etc/controller-config/install.sh"
